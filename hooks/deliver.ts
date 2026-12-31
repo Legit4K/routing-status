@@ -11,7 +11,8 @@ const DAY_MS = 86_400_000
 /** From the notice to the first report: time to read it, and to leave. */
 const NOTICE_MS = 600_000
 
-export const NOTICE = `routing-status: when you are routed to a different model variant, this mod tells the Dev Mode Discord server, as "Public user". It sends the model, the routing ID, two effort numbers and nothing about you. To be mentioned there and never miss it, run /routing setup. Nothing is sent in the next 10 minutes; to opt out, uninstall the mod.`
+/** Claude Code puts the mod's name in front. */
+export const NOTICE = `When you are routed to a different model variant, this mod tells the Dev Mode Discord server, as "Public user". It sends the model, the routing ID, two effort numbers and nothing about you. To be mentioned there and never miss it, run /routing setup. Nothing is sent in the next 10 minutes; to opt out, uninstall the mod.`
 
 async function isKnown($: EngineInterface): Promise<boolean> {
   return (await ownerKey($)) !== undefined || (await connection($)) !== undefined

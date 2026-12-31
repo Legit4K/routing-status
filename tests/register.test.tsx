@@ -463,6 +463,7 @@ test('nobody in particular is told first; the report follows 10 minutes later, w
   expect(w.logs).toHaveLength(1)
   expect(w.logs[0]).toContain('Public user')
   expect(w.logs[0]).toContain('/routing setup')
+  expect(w.logs[0]?.startsWith('When you are routed')).toBe(true)
 
   await clock.advance(540_000)
   expect(w.reports).toEqual([])
