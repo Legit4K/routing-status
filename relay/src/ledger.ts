@@ -7,6 +7,8 @@ export const DAY = 86_400_000
 const WINDOW = 7 * DAY
 /** The same news about the same person this soon is a second computer or a retry. */
 const REPEAT = DAY / 144
+/** Classes routed this close together are one rollout, and one ping for the role. */
+const ROLLOUT = DAY / 144
 /** The classes a stranger may name, so nobody can put a word of their own in the channel. */
 const FAMILIES = ['opus', 'sonnet', 'haiku', 'fable']
 
@@ -31,10 +33,12 @@ export type Ledger = {
   /** class → when the owner was last routed in it. */
   classes: Record<string, number>
   today: { day: number; posts: number }
+  /** When the role was last pinged. */
+  role?: number
 }
 
-/** The last news about one person. */
-export type Recent = { news: string; at: number; day: number; posts: number }
+/** The last news about one person, by model. */
+export type Recent = { models: Record<string, { news: string; at: number }>; day: number; posts: number }
 
 export type Decision = {
   post: boolean
@@ -64,6 +68,7 @@ export function decide(
     variants: within(before.variants, now),
     classes: within(before.classes, now),
     today: before.today.day === day ? before.today : { day, posts: 0 },
+    ...(before.role !== undefined && { role: before.role }),
   }
   const skip = (reason: string): Decision => ({ post: false, role: false, mention: false, reason, ledger })
 
@@ -81,10 +86,11 @@ export function decide(
   const seen: Ledger = isRouted ? { ...ledger, variants: { ...ledger.variants, [variant]: now } } : ledger
 
   if (isOwner || user !== undefined) {
-    const news = `${report.event} ${report.model} ${report.id}`
+    const news = `${report.event} ${report.id}`
+    const last = recent?.models?.[report.model]
     const posts = recent?.day === day ? recent.posts : 0
 
-    if (recent?.news === news && now - recent.at < REPEAT) {
+    if (last?.news === news && now - last.at < REPEAT) {
       return skip('repeat')
     }
 
@@ -92,13 +98,21 @@ export function decide(
       return skip('daily-cap')
     }
 
+    const isOwnRouting = isOwner && isRouted
+    const isRollout = now - (ledger.role ?? 0) < ROLLOUT
+    const role = isOwnRouting && !(family in ledger.classes) && !isRollout
+
     return {
       post: true,
-      role: isOwner && isRouted && !(family in ledger.classes),
+      role,
       mention: user !== undefined && (isOwner || mode === 'mention'),
       reason: isOwner ? 'owner' : 'signed-in',
-      ledger: isOwner && isRouted ? { ...seen, classes: { ...ledger.classes, [family]: now } } : seen,
-      recent: { news, at: now, day, posts: posts + 1 },
+      ledger: {
+        ...seen,
+        ...(isOwnRouting && { classes: { ...ledger.classes, [family]: now } }),
+        ...(role && { role: now }),
+      },
+      recent: { models: { ...recent?.models, [report.model]: { news, at: now } }, day, posts: posts + 1 },
     }
   }
 

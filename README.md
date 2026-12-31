@@ -15,7 +15,7 @@ So the mod runs an **effort test**. It asks the model for its reasoning effort n
 | 25 | 40 | **Routed.** A different variant is answering. |
 | 40 | 40 | **Not routed.** No alert. |
 
-The same answer has to come back twice. The test runs only while you have a routing ID, again every 6 hours, and usually takes four tiny requests (about 500 tokens in all).
+The same answer has to come back twice. The test runs only for a model that has a routing ID, again every 6 hours, and usually takes four tiny requests (about 500 tokens in all).
 
 ## Install
 
@@ -36,7 +36,7 @@ You can skip step 3. Your status line says `routed to Opus Next` or `not routed 
 
 | Command | What it does |
 | --- | --- |
-| `/routing` | Shows your current routing and the last test |
+| `/routing` | Shows the routing of each model |
 | `/routing setup` | Connects your Discord |
 | `/routing disconnect` | Undoes that and deletes your Discord ID from our relay |
 
@@ -51,7 +51,8 @@ Our relay runs on Cloudflare, which sees your IP address as any website would; w
 
 ## Good to know
 
-- Only the selected model is checked, once a minute, while Claude Code is open.
+- Opus, Fable and Sonnet are all checked, once a minute, while Claude Code is open. The status line is about the model you have selected.
+- Haiku isn't covered, because it doesn't state its effort number.
 - This is an unofficial project and not affiliated with Anthropic.
 
 ## License

@@ -2,12 +2,14 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { RoutingStatus } from '../types'
-import { normaliseModel, routingId } from './alert'
+import { inOrder, normaliseModel, routingId } from './alert'
 import { runCommand } from './command'
 import { testHeaders } from './effort'
 import { NEW } from './rules'
 import type { Track } from './rules'
 import { drawSetup, SETUP_PANE } from './setup'
+import { liveToken, otherTokens, tokenOf } from './server'
+import type { ClientData } from './server'
 import { track, trackOf } from './track'
 
 // Whether the selected model is routed to another variant. First the server's own
@@ -16,7 +18,9 @@ import { track, trackOf } from './track'
 // every 60 s; each check restarts the countdown, so the cycle that was due right
 // after a switch is skipped. `client_data.atis` is the routing token (the CLI sends
 // it as `x-cc-atis`). A token alone proves nothing, so the effort test (effort.ts)
-// has the last word; track.ts runs it and sends the alerts.
+// has the last word; track.ts runs it and sends the alerts. The other classes are
+// followed the same way behind the scenes (server.ts); the row is about the selected
+// model alone.
 // The login is attached by the engine through an opaque handle; this module never
 // sees it.
 // When the live call fails, the newest cached slot in ~/.claude.json stands in.
@@ -24,7 +28,6 @@ import { track, trackOf } from './track'
 
 const LIME = '#32CD32'
 const RED = '#FF3B30'
-const BOOTSTRAP = 'https://api.anthropic.com/api/claude_cli/bootstrap'
 const LIVE_EVERY_MS = 60_000
 const LIVE_TIMEOUT_MS = 15_000
 
@@ -36,18 +39,6 @@ type Slot = {
   model?: string
   org?: string
   data?: ClientData | null
-}
-
-type ClientData = { atis?: unknown }
-
-const tokenOf = (data: ClientData | null | undefined): string =>
-  typeof data?.atis === 'string' ? data.atis : ''
-
-/** The live answer: the token in a bootstrap body ('' for none), or null when it has no client_data. */
-export function tokenFromBootstrap(body: unknown): string | null {
-  const cd = (body as { client_data?: unknown } | null)?.client_data
-
-  return typeof cd === 'object' && cd !== null ? tokenOf(cd as ClientData) : null
 }
 
 /** The fallback: the token in the newest cached slot for the model, or null with no slot. */
@@ -88,28 +79,6 @@ export function statusOf(
   const kinds = { routed: 'routed', same: 'not-routed', unclear: 'unconfirmed' } as const
 
   return { kind: verdict === undefined ? 'checking' : kinds[verdict], model, source }
-}
-
-async function checkLive($: EngineInterface, model: string): Promise<string | null> {
-  const auth = await $.session.authorize()
-
-  if (auth === null) {
-    return null
-  }
-
-  const { version } = await $.session.version()
-  const query = `entrypoint=cli&model=${encodeURIComponent(model)}`
-  const res = await $.http.fetch(`${BOOTSTRAP}?${query}`, {
-    method: 'GET',
-    auth: auth.handle,
-    headers: {
-      'Content-Type': 'application/json',
-      'User-Agent': `claude-code/${version}`,
-      'anthropic-beta': 'oauth-2025-04-20',
-    },
-  })
-
-  return res.ok ? tokenFromBootstrap(JSON.parse(res.text)) : null
 }
 
 async function checkCache($: EngineInterface, model: string): Promise<string | null> {
@@ -201,7 +170,7 @@ function schedule($: EngineInterface): void {
 
 async function liveWithTimeout($: EngineInterface, model: string): Promise<string | null> {
   return Promise.race([
-    checkLive($, model).catch(() => null),
+    liveToken($, model).catch(() => null),
     $.clock.sleep(LIVE_TIMEOUT_MS).then(() => null),
   ])
 }
@@ -214,10 +183,50 @@ async function show($: EngineInterface, next: RoutingStatus): Promise<void> {
   await pin($, next, await read($, cost))
 }
 
-/** Test and alert behind the scenes, then show what came out, unless the model changed. */
-async function follow($: EngineInterface, model: string, token: string): Promise<void> {
+/** The latest check whose models are still to be tested; a newer one takes its place. */
+let waiting: { model: string; token: string | null } | undefined
+let isFollowing = false
+
+/**
+ * Test and alert behind the scenes, one model after the other: the selected one, and
+ * the current one of every other class, unless another session has just done those.
+ */
+async function follow($: EngineInterface, model: string, token: string | null): Promise<void> {
+  waiting = { model, token }
+
+  if (isFollowing) {
+    return
+  }
+
+  isFollowing = true
+
+  try {
+    while (waiting !== undefined) {
+      const round: { model: string; token: string | null } = waiting
+      waiting = undefined
+      const tokens = await otherTokens($, round.model).catch(() => ({}) as Record<string, string>)
+
+      if (round.token !== null) {
+        tokens[round.model] = round.token
+      }
+
+      for (const next of inOrder([...new Set([round.model, ...Object.keys(tokens)])])) {
+        await followOne($, next, tokens[next]).catch(() => undefined)
+      }
+    }
+  } finally {
+    isFollowing = false
+  }
+}
+
+async function followOne($: EngineInterface, model: string, token: string | undefined): Promise<void> {
+  if (token === undefined) {
+    return
+  }
+
   await track($, model, token)
 
+  // What came out is shown, unless the person has moved on to another model.
   if (poll.lastModel === model) {
     await show($, statusOf(token, await trackOf($, model), model, 'live'))
   }
@@ -238,9 +247,7 @@ async function run($: EngineInterface, options: CheckOptions): Promise<void> {
       const known = await trackOf($, model).catch(() => NEW)
       await show($, statusOf(token, known, model, live === null ? 'cached' : 'live'))
 
-      if (live !== null) {
-        void follow($, model, live).catch(() => undefined)
-      }
+      void follow($, model, live).catch(() => undefined)
     } else {
       // A viewer may have attached since the last check.
       await pin($, await read($, status), await read($, cost))

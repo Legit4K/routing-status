@@ -8,7 +8,7 @@ A Cloudflare Worker that posts to the one Discord channel. It keeps the webhook 
 | Signed in | That person | Every time, up to `USER_CAP` a day |
 | Not signed in | Nobody | Routed only, once per variant in 7 days, up to `DAILY_CAP` a day |
 
-The role is pinged once per class (Opus, Sonnet, ...) in 7 days. People with the same news within a minute share a message.
+The role is pinged once per class (Opus, Sonnet, ...) in 7 days, and once for classes routed within 10 minutes of each other. People with the same news within a minute share a message.
 
 ## Set up
 

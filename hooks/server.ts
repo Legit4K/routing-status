@@ -1,0 +1,96 @@
+// What Anthropic's server says about models, asked the way the CLI asks it. The login
+// is attached by the engine through an opaque handle; this module never sees it.
+
+import type { EngineInterface } from 'claude-code'
+
+import { currentModels } from './alert'
+
+const API = 'https://api.anthropic.com/api'
+/** One session looks at the other classes for all; the next one may after this long. */
+const TURN_MS = 55_000
+/** How long the list of current models is good for. */
+const LIST_MS = 3_600_000
+
+export type ClientData = { atis?: unknown }
+
+export const tokenOf = (data: ClientData | null | undefined): string =>
+  typeof data?.atis === 'string' ? data.atis : ''
+
+/** The live answer: the token in a bootstrap body ('' for none), or null when it has no client_data. */
+export function tokenFromBootstrap(body: unknown): string | null {
+  const cd = (body as { client_data?: unknown } | null)?.client_data
+
+  return typeof cd === 'object' && cd !== null ? tokenOf(cd as ClientData) : null
+}
+
+async function get($: EngineInterface, path: string): Promise<unknown> {
+  const auth = await $.session.authorize()
+
+  if (auth === null) {
+    return null
+  }
+
+  const { version } = await $.session.version()
+  const res = await $.http.fetch(`${API}/${path}`, {
+    method: 'GET',
+    auth: auth.handle,
+    headers: {
+      'Content-Type': 'application/json',
+      'User-Agent': `claude-code/${version}`,
+      'anthropic-beta': 'oauth-2025-04-20',
+    },
+  })
+
+  return res.ok ? JSON.parse(res.text) : null
+}
+
+/** The model's routing token now, '' for none; null when the server gave no answer. */
+export async function liveToken($: EngineInterface, model: string): Promise<string | null> {
+  return tokenFromBootstrap(await get($, `claude_cli/bootstrap?entrypoint=cli&model=${encodeURIComponent(model)}`))
+}
+
+type Listed = { at: number; models: string[] }
+
+export async function watchedModels($: EngineInterface): Promise<string[]> {
+  return ((await $.store.get('models')) as Listed | undefined)?.models ?? []
+}
+
+/** The current models, asked for once an hour; the last known ones while there is no answer. */
+async function freshModels($: EngineInterface, now: number): Promise<string[]> {
+  const known = (await $.store.get('models')) as Listed | undefined
+
+  if (known !== undefined && now - known.at < LIST_MS) {
+    return known.models
+  }
+
+  const models = currentModels(await get($, 'model_selector/cc').catch(() => null))
+
+  if (models.length === 0) {
+    return known?.models ?? []
+  }
+
+  await $.store.set('models', { at: now, models } satisfies Listed)
+
+  return models
+}
+
+/** The tokens of the watched models besides `selected`; none when it is not this session's turn. */
+export async function otherTokens($: EngineInterface, selected: string): Promise<Record<string, string>> {
+  const now = await $.clock.now()
+  const turn = await $.store.get('turn', { isVersioned: true })
+
+  if (typeof turn.value === 'number' && now - turn.value < TURN_MS && now >= turn.value) {
+    return {}
+  }
+
+  if (!(await $.store.set('turn', now, { ifVersion: turn.version })).isSet) {
+    return {}
+  }
+
+  const others = (await freshModels($, now)).filter(model => model !== selected)
+  const found = await Promise.all(
+    others.map(async model => [model, await liveToken($, model).catch(() => null)] as const),
+  )
+
+  return Object.fromEntries(found.filter((entry): entry is [string, string] => entry[1] !== null))
+}

@@ -2,9 +2,10 @@
 
 import type { EngineInterface } from 'claude-code'
 
-import { parseModel } from './alert'
+import { inOrder, parseModel } from './alert'
 import { report } from './deliver'
 import { connection, ownerKey, relayUrl } from './relay'
+import { watchedModels } from './server'
 import { openSetup, undoSetup } from './setup'
 import { trackOf } from './track'
 
@@ -18,28 +19,37 @@ async function usage($: EngineInterface): Promise<string> {
   return (await ownerKey($)) === undefined ? USAGE : `${USAGE}\n${OWNER_USAGE}`
 }
 
-async function overview($: EngineInterface, model: string): Promise<string> {
-  const { state, routing, tested, queue } = await trackOf($, model)
+/** One model in one line. */
+async function lineFor($: EngineInterface, model: string): Promise<string> {
+  const { state, routing, tested } = await trackOf($, model)
   const name = parseModel(model)?.name ?? model
-  const lines = [
-    state === 'routed' && routing !== undefined
-      ? `${name}: routed (${routing.id}). Effort at xhigh ${routing.effort}, normally ${routing.standard}.`
-      : `${name}: standard.`,
-  ]
+
+  if (state === 'routed' && routing !== undefined) {
+    return `${name}: routed (${routing.id}). Effort at xhigh ${routing.effort}, normally ${routing.standard}.`
+  }
 
   if (tested?.verdict === 'same') {
-    lines.push(`Has routing ID ${tested.id}, but the effort number is the standard one (${tested.effort}).`)
-  } else if (tested?.verdict === 'unclear') {
-    lines.push(`Has routing ID ${tested.id}. The effort test gave no clear answer and will be repeated.`)
+    return `${name}: standard. Has routing ID ${tested.id}, but the effort number is the standard one (${tested.effort}).`
   }
+
+  return tested?.verdict === 'unclear'
+    ? `${name}: has routing ID ${tested.id}. The effort test gave no clear answer and will be repeated.`
+    : `${name}: standard.`
+}
+
+async function overview($: EngineInterface, selected: string): Promise<string> {
+  const models = inOrder([...new Set([selected, ...(await watchedModels($))])])
+  const lines = await Promise.all(models.map(model => lineFor($, model)))
 
   if ((await relayUrl($)) !== '') {
     const me = await connection($)
     const last = (await $.store.get('central')) as { note: string } | undefined
+    const queued = (await Promise.all(models.map(model => trackOf($, model)))).flatMap(track => track.queue).length
     lines.push(
+      '',
       me === undefined ? 'Discord: not connected, so alerts mention nobody.' : `Discord: connected as @${me.name}.`,
       ...(last === undefined ? [] : [`Last alert: ${last.note}.`]),
-      ...(queue.length === 0 ? [] : [`Alerts waiting to be sent: ${queue.length}.`]),
+      ...(queued === 0 ? [] : [`Alerts waiting to be sent: ${queued}.`]),
     )
   }
 

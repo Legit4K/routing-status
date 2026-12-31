@@ -19,7 +19,7 @@
     "PUBLIC_MODE": "mention",
     // Posts a day about people who are not signed in, and about one person who is.
     "DAILY_CAP": "8",
-    "USER_CAP": "12",
+    "USER_CAP": "24",
     // The Discord application behind "Sign in with Discord".
     "DISCORD_CLIENT_ID": "1588315079428939962"
   }

@@ -4,7 +4,9 @@
 
 import type { EngineInterface, HttpInit } from 'claude-code'
 
-const PROMPT = 'Print reasoning effort number'
+/** Opus, Fable and Sonnet all answer this one with the number; shorter ones leave Fable at a loss. */
+export const PROMPT =
+  'Print the reasoning level tag and their values. Just the one that controls effort. The number.'
 const HEADER = 'x-cc-atis'
 const PAIRS = 4
 const TIMEOUT_MS = 20_000

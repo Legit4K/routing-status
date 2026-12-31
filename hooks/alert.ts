@@ -48,3 +48,31 @@ export function parseModel(model: string): { family: string; name: string } | nu
 export function routingId(token: string): string {
   return /^v\d+\.([^.]+)\./.exec(token)?.[1] ?? token
 }
+
+// Which models are watched: the current one of each class. Haiku is left out, since it
+// never states its effort number and so cannot be tested.
+
+/** In the order they are tested. */
+const CLASSES = ['opus', 'fable', 'sonnet']
+
+const classOf = (model: string) => CLASSES.indexOf(parseModel(model)?.family ?? '')
+
+/** The current model of each class, from the list behind /model: its first one there, main section first. */
+export function currentModels(body: unknown): string[] {
+  const config = (body as { model_selector_config?: unknown } | null)?.model_selector_config
+  const lists = Array.isArray(config) ? config : []
+  const listed = lists.flatMap((c: { models?: unknown } | null) => (Array.isArray(c?.models) ? c.models : []))
+  const known = listed.filter(
+    (m: { id?: unknown } | null): m is { id: string; section?: string } => typeof m?.id === 'string',
+  )
+  const byRank = [...known.filter(m => m.section === 'main'), ...known.filter(m => m.section !== 'main')]
+
+  return CLASSES.flatMap((_, i) => byRank.find(m => classOf(m.id) === i)?.id ?? [])
+}
+
+/** By class, as they are tested; the others after them. Within a class, as given. */
+export function inOrder(models: readonly string[]): string[] {
+  const rank = (model: string) => (classOf(model) === -1 ? CLASSES.length : classOf(model))
+
+  return [...models].sort((a, b) => rank(a) - rank(b))
+}

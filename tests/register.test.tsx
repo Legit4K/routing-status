@@ -31,8 +31,8 @@ const LINE = {
 type Live = { status: number; body?: unknown }
 
 type World = {
-  /** Effort test requests made. */
-  asked: number
+  /** Effort test requests made, by model. */
+  asked: string[]
   /** Reports that reached the relay, with the headers that say who sent them. */
   reports: { body: Record<string, unknown>; key?: string; connection?: string }[]
   /** What the relay answers to a report. */
@@ -50,7 +50,7 @@ const RELAY = 'https://relay.example'
 const POSTED = { status: 200, body: { posted: true, reason: 'owner' } }
 
 const world = (over: Partial<World> = {}): World => ({
-  asked: 0,
+  asked: [],
   reports: [],
   relay: POSTED,
   links: 0,
@@ -72,6 +72,8 @@ type Opts = {
   seen?: string[]
   surfaces?: readonly string[]
   pins?: (string | undefined)[]
+  /** The models that /model lists, and their routing IDs; absent: the list cannot be read. */
+  models?: Record<string, string>
   /** The session's model, changeable mid-test as /model would. */
   session?: { model: string }
 }
@@ -100,8 +102,8 @@ function engine(
   })
   // The kit cannot send these on as the engine does, so the header hook never runs
   // and every test is unclear: verdicts are seeded in the store instead.
-  on('model.complete', () => {
-    w.asked += 1
+  on('model.complete', (_, e) => {
+    w.asked.push(e.model)
 
     return { value: { isAnswered: true, text: '40', usage: {} } } as never
   })
@@ -159,6 +161,21 @@ function engine(
       }
 
       return reply(w.relay.status, JSON.stringify(w.relay.body))
+    }
+
+    if (e.url === 'https://api.anthropic.com/api/model_selector/cc') {
+      const models = Object.keys(rest.models ?? {}).map(id => ({ id, section: 'main' }))
+
+      return reply(rest.models === undefined ? 404 : 200, JSON.stringify({ model_selector_config: [{ id: 'cc', models }] }))
+    }
+
+    const asked = /model=([\w.-]+)/.exec(e.url)?.[1] ?? ''
+
+    if (rest.models !== undefined && asked !== session.model && asked in rest.models) {
+      seen.push(asked)
+      const atis = rest.models[asked]
+
+      return reply(200, JSON.stringify({ client_data: atis === '' ? {} : { atis } }))
     }
 
     seen.push(`${e.url} auth=${e.init?.auth} ua=${e.init?.headers?.['User-Agent']}`)
@@ -388,7 +405,7 @@ test('a test whose requests did not get their headers is unclear and alerts nobo
 
   expect((await label($)).map(t => t.text)).toEqual(['routed to Opus Next (unconfirmed)'])
   await clock.advance(60_000)
-  expect([w.asked, w.reports.length]).toEqual([2, 0])
+  expect([w.asked.length, w.reports.length]).toEqual([2, 0])
 })
 
 test('no routing ID: no test request is made', async ($, on) => {
@@ -397,7 +414,7 @@ test('no routing ID: no test request is made', async ($, on) => {
   await $.session.start(START)
   await clock.settle()
 
-  expect(w.asked).toBe(0)
+  expect(w.asked).toEqual([])
 })
 
 test('the owner is reported with the key and their Discord, once, without a notice', async ($, on) => {
@@ -408,7 +425,7 @@ test('the owner is reported with the key and their Discord, once, without a noti
   await clock.advance(180_000)
 
   expect(w.reports).toEqual([{ body: { event: 'routed', ...FACTS }, key: 'Bearer k', connection: 'ann-token' }])
-  expect([w.asked, w.logs.length]).toEqual([0, 0])
+  expect([w.asked.length, w.logs.length]).toEqual([0, 0])
 })
 
 test('someone connected: reported at once, no notice needed, and again when de-routed', async ($, on) => {
@@ -533,6 +550,84 @@ test('a wrong owner key is not taken for a lost sign-in', async ($, on) => {
   expect(said).toContain('Discord: connected as @ann.')
   expect(said).toContain('Last alert: owner key refused.')
   expect(said).toContain('Alerts waiting to be sent: 1.')
+})
+
+// ---- the other classes
+
+const OPUS = 'claude-opus-5-6'
+const FABLE = 'claude-fable-5-2'
+const SONNET = 'claude-sonnet-5-6'
+const HAIKU = 'claude-haiku-5-5'
+const ALL = { [SONNET]: 'cccccccccccccccc', [HAIKU]: 'dddddddddddddddd', [OPUS]: A, [FABLE]: 'bbbbbbbbbbbbbbbb' }
+
+test('all classes get their IDs at once: tested one by one, Opus, Fable, then Sonnet, never Haiku', async ($, on) => {
+  const w = world()
+  const seen: string[] = []
+  const clock = engine(on, SONNET, live(ALL[SONNET]), { w, seen, models: ALL })
+  await $.session.start(START)
+  await clock.settle()
+
+  expect(w.asked).toEqual([OPUS, OPUS, FABLE, FABLE, SONNET, SONNET])
+  expect(seen.filter(s => !s.includes('/'))).toEqual([OPUS, FABLE])
+  // The row stays about the selected model.
+  expect((await label($)).map(t => t.text)).toEqual(['routed to Sonnet Next (unconfirmed)'])
+})
+
+test('another class routed: reported like the selected one, and /routing lists them all', async ($, on) => {
+  const w = world()
+  const store = {
+    ...ANN,
+    [`model:${FABLE}`]: { ...routed(ALL[FABLE]!), queue: [{ event: 'routed', ...FACTS, model: FABLE, id: ALL[FABLE], at: 0 }] },
+  }
+  const models = { ...ALL, [SONNET]: '' }
+  const clock = engine(on, OPUS, live(), { w, relayUrl: RELAY, store, models })
+  await $.session.start(START)
+  await clock.settle()
+
+  expect(w.reports.map(r => r.body.model)).toEqual([FABLE])
+  const said = await run($, '')
+  expect(said.split('\n').slice(0, 3)).toEqual([
+    'Opus 5.6: standard.',
+    `Fable 5.2: routed (${ALL[FABLE]}). Effort at xhigh 25, normally 40.`,
+    'Sonnet 5.6: standard.',
+  ])
+  expect(await label($)).toEqual([{ text: 'not routed to Opus Next', color: '#FF3B30' }])
+
+  models[FABLE] = ''
+  await clock.advance(60_000)
+  await clock.advance(60_000)
+  expect(w.reports.map(r => `${r.body.event} ${r.body.model}`)).toEqual([`routed ${FABLE}`, `standard ${FABLE}`])
+})
+
+test('one session looks at the other classes for all; the rest only at their own model', async ($, on) => {
+  const seen: string[] = []
+  const clock = engine(on, OPUS, live(), { seen, models: ALL, store: { turn: -10_000 } })
+  await $.session.start(START)
+  await clock.settle()
+  expect(seen).toHaveLength(1) // another session did it 10 seconds ago
+
+  await clock.advance(60_000)
+  expect(seen).toHaveLength(4)
+  expect(seen.slice(1).filter(s => !s.includes('/'))).toEqual([FABLE, SONNET])
+})
+
+test('the list of models cannot be read: the selected model is followed all the same', async ($, on) => {
+  const w = world()
+  const clock = engine(on, OPUS, live(A), { w })
+  await $.session.start(START)
+  await clock.settle()
+
+  expect(w.asked).toEqual([OPUS, OPUS])
+})
+
+test('Haiku selected: its row works, and the others are still followed', async ($, on) => {
+  const seen: string[] = []
+  const clock = engine(on, HAIKU, live(), { seen, models: ALL })
+  await $.session.start(START)
+  await clock.settle()
+
+  expect(seen.filter(s => !s.includes('/'))).toEqual([OPUS, FABLE, SONNET])
+  expect((await label($)).map(t => t.text)).toEqual(['not routed to Haiku Next'])
 })
 
 // ---- connecting a Discord account

@@ -42,6 +42,16 @@ test('the role rests for 7 days per class, counting only the owner’s own routi
   )
 })
 
+test('several classes at once: one role ping for all of them, and each has had its ping', () => {
+  const sonnet = on(B, 'claude-sonnet-5-6')
+  const fable = on(B, 'claude-fable-5-2')
+  assert.deepEqual(play([[0, on(), OWNER], [MIN, fable, OWNER], [2 * MIN, sonnet, OWNER], [1, { ...sonnet, id: A }, OWNER]]), [
+    'post+role+person', 'post+person', 'post+person', 'post+person',
+  ])
+  // Later the same day it is other news, and worth its own ping.
+  assert.deepEqual(play([[0, on(), OWNER], [0.5, sonnet, OWNER]]), ['post+role+person', 'post+role+person'])
+})
+
 test('everyone signed in hears each time about themselves, whoever was routed before', () => {
   assert.deepEqual(play([[0, on(), ANN], [0, on(), BEN], [1, off(), ANN], [2, on(), ANN]]), Array(4).fill('post+person'))
 })
@@ -51,6 +61,8 @@ test('the same news about the same person within 10 minutes is said once', () =>
     'post+person', 'repeat', 'post+person', 'post+person',
   ])
   assert.deepEqual(play([[0, on(), OWNER], [MIN, on(), OWNER], [11 * MIN, on(), OWNER]]), ['post+role+person', 'repeat', 'post+person'])
+  // News about another model in between does not make it new.
+  assert.deepEqual(play([[0, on(), ANN], [MIN, on(B, 'claude-sonnet-5-6'), ANN], [2 * MIN, on(), ANN]]), ['post+person', 'post+person', 'repeat'])
 })
 
 test('one person has a daily limit; the owner has none', () => {
@@ -82,6 +94,11 @@ test('a test mentions the owner and changes nothing: the next real routing still
   const check: Report = { ...on(), event: 'test' }
   assert.deepEqual(play([[0, check, OWNER], [0, check, OWNER], [0, on(), OWNER]]), ['post+person', 'post+person', 'post+role+person'])
   assert.deepEqual(play([[0, check, ANN]]), ['owner-only'])
+})
+
+test('what version 2.0 remembered about a person is no obstacle', () => {
+  const old = { news: 'routed claude-opus-5-5 x', at: T0, day: Math.floor(T0 / DAY), posts: 1 } as unknown as Recent
+  assert.equal(decide(EMPTY, old, on(), T0, ANN, OPTIONS).post, true)
 })
 
 test('memory older than the window is dropped', () => {

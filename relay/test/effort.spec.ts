@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { testEffort, testHeaders } from '../../hooks/effort.ts'
+import { PROMPT, testEffort, testHeaders } from '../../hooks/effort.ts'
 
 const URL = 'https://api.anthropic.com/v1/messages?beta=true'
 const TOKEN = 'v1.aaaaaaaaaaaaaaaa.x.y.z'
@@ -44,12 +44,12 @@ test('failing requests, or a hook that never ran, are unclear', async () => {
 })
 
 test('no other request is touched, during a test or after it', async () => {
-  const body = (over: object) => JSON.stringify({ model: M, messages: [{ role: 'user', content: 'Print reasoning effort number' }], ...over })
+  const body = (over: object) => JSON.stringify({ model: M, messages: [{ role: 'user', content: PROMPT }], ...over })
   const during: unknown[] = []
   const { $ } = engine(id => {
     during.push(
       testHeaders(URL, { body: body({ tools: [] }), headers: {} }), // the person asking it in a conversation
-      testHeaders(URL, { body: body({ messages: ['Print reasoning effort number', 'a', 'b'] }), headers: {} }),
+      testHeaders(URL, { body: body({ messages: [PROMPT, 'a', 'b'] }), headers: {} }),
       testHeaders(URL, { body: body({ model: 'claude-sonnet-5-5' }), headers: {} }),
       testHeaders('https://api.anthropic.com/api/event_logging', { body: body({}), headers: {} }),
       testHeaders(URL, undefined),
