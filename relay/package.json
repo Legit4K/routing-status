@@ -4,13 +4,15 @@
   "type": "module",
   "scripts": {
     "images": "node art/draw.ts",
-    "pretest": "npm run images",
+    "release": "npm run images && node release.ts",
+    "pretest": "npm run release",
     "test": "node --test test/*.spec.ts",
-    "dev": "npm run images && wrangler dev",
-    "deploy": "npm run images && wrangler deploy"
+    "dev": "npm run release && wrangler dev",
+    "deploy": "npm run release && wrangler deploy"
   },
   "devDependencies": {
     "@resvg/resvg-js": "^2.6.2",
+    "fflate": "^0.8.4",
     "wrangler": "^4.177.0"
   }
 }

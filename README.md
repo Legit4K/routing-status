@@ -23,12 +23,14 @@ The same answer has to come back twice. The test runs only while you have a rout
 2. In Claude Code, install the mod:
 
    ```
-   /plugin install routing-status --marketplace Legit4K/routing-status
+   /plugin install routing-status --marketplace https://routing-status.voxelbench.workers.dev/marketplace.json
    ```
 
 3. Run `/routing setup` and sign in with Discord. You will be mentioned whenever you are routed or de-routed.
 
 You can skip step 3. Your status line says `routed to Opus Next` or `not routed to Opus Next` either way.
+
+**Updates:** Claude Code doesn't update mods like this one by itself. To turn that on, open `/plugin`, go to Marketplaces, choose `routing-status-mod` and enable auto-update.
 
 ## Commands
 

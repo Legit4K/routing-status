@@ -4,7 +4,7 @@
 import type { EngineInterface } from 'claude-code'
 
 /** It holds the channel's webhook; none is in this mod. Empty: no alerts. */
-const RELAY = 'https://routing-status.voxelbench.workers.dev'
+export const RELAY = 'https://routing-status.voxelbench.workers.dev'
 const TIMEOUT_MS = 15_000
 
 /** Whose routings these are. The token is worth nothing but alerts about this person. */

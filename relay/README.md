@@ -26,6 +26,10 @@ The role is pinged once per class (Opus, Sonnet, ...) in 7 days. People with the
 3. Put the same owner key in `~/.claude/routing-status/owner-key` on your own machine, and the worker's address in `RELAY` in `hooks/relay.ts`. `ROUTING_STATUS_RELAY` overrides that address for a local test.
 4. Run `/routing setup` yourself, then `/routing test` for a test alert. It looks like a real one and pings you, but not the role.
 
+## Release a new version of the mod
+
+The relay also hands out the mod. Raise `version` in `.claude-plugin/plugin.json`, then `npm run deploy`: it packs the mod's own files into a zip and lists it in `marketplace.json`, both in `public/`. Without a new version number, nobody gets the update.
+
 ## Change
 
 `wrangler.jsonc` holds the role, the limits and `PUBLIC_MODE`. If something goes wrong, set it to `post` (nobody but you is pinged) or `off`, then deploy again.
