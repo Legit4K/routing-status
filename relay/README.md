@@ -1,0 +1,35 @@
+# The relay
+
+A Cloudflare Worker that posts to the one Discord channel. It keeps the webhook secret, signs people in with Discord, and remembers the last 7 days.
+
+| Who | Mentioned | Posted |
+| --- | --- | --- |
+| Owner | The role and the owner; only the owner when de-routed | Every time |
+| Signed in | That person | Every time, up to `USER_CAP` a day |
+| Not signed in | Nobody | Routed only, once per variant in 7 days, up to `DAILY_CAP` a day |
+
+The role is pinged once per class (Opus, Sonnet, ...) in 7 days. People with the same news within a minute share a message.
+
+## Set up
+
+1. Create an application at [discord.com/developers](https://discord.com/developers/applications). Under OAuth2, add the redirect `https://<your worker>/connect/callback`, and put the client ID in `wrangler.jsonc`.
+2. Deploy, then set the three secrets:
+
+   ```
+   npm install
+   npm run deploy
+   npx wrangler secret put DISCORD_WEBHOOK
+   npx wrangler secret put DISCORD_CLIENT_SECRET
+   npx wrangler secret put OWNER_KEY
+   ```
+
+3. Put the same owner key in `~/.claude/routing-status/owner-key` on your own machine, and the worker's address in `RELAY` in `hooks/relay.ts`. `ROUTING_STATUS_RELAY` overrides that address for a local test.
+4. Run `/routing setup` yourself, then `/routing test` for a test alert. It looks like a real one and pings you, but not the role.
+
+## Change
+
+`wrangler.jsonc` holds the role, the limits and `PUBLIC_MODE`. If something goes wrong, set it to `post` (nobody but you is pinged) or `off`, then deploy again.
+
+`npm run images` draws the alert pictures into `public/`; `npm run deploy` does it for you. Their time zone is `TIME_ZONE` in `art/pictures.ts`. The worker only stamps the routing ID and the time into them (`src/stamp.ts`). The models are listed in `src/message.ts`; for any other model the alert shows the same words as text.
+
+Tests: `npm test`

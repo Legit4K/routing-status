@@ -1,0 +1,12 @@
+{
+  "name": "routing-status-mod",
+  "owner": { "name": "Legit4K" },
+  "description": "The routing-status mod for Claude Code",
+  "plugins": [
+    {
+      "name": "routing-status",
+      "source": "./",
+      "description": "Shows when Claude Code routes you to a different model variant, with Discord alerts"
+    }
+  ]
+}

@@ -1,0 +1,245 @@
+import { DurableObject } from 'cloudflare:workers'
+
+import { decide, EMPTY } from './ledger.ts'
+import type { Ledger, Options, Recent, Report } from './ledger.ts'
+import { message } from './message.ts'
+import type { View } from './message.ts'
+
+export type ChannelEnv = {
+  DISCORD_WEBHOOK: string
+  ROLE_ID: string
+  PUBLIC_MODE: string
+  DAILY_CAP: string
+  USER_CAP: string
+  /** How long news about one variant is gathered into one message; another value for tests. */
+  GATHER_MS?: string
+}
+
+export type Outcome = { isDelivered: boolean; posted: boolean; reason: string }
+
+/** A sign-in under way: `name` once Discord has said who it is. */
+type Link = { code: string; token: string; until: number; name?: string }
+/** Who is signed in on one computer. */
+type Connection = { user: string; at: number }
+/** News about one variant: posted at `until`, for those who came after the last message. */
+type Gathering = { report: Report; users: string[]; until: number; images: string; tries: number }
+
+const LINK_MS = 600_000
+/** Discord takes 2000 characters, and each mention has about 23. */
+const MENTIONS = 80
+const TRIES = 120
+
+const letters = 'abcdefghijklmnopqrstuvwxyz234567'
+const random = (length: number) => [...crypto.getRandomValues(new Uint8Array(length))]
+
+/** The one channel: its memory, its posts one after another, and who is signed in. */
+export class Channel extends DurableObject<ChannelEnv> {
+  private queue: Promise<unknown> = Promise.resolve()
+
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(work)
+    this.queue = run.catch(() => undefined)
+
+    return run
+  }
+
+  // ---- signing in. Tokens arrive here as digests, so none can be read back.
+
+  async openLink(token: string): Promise<{ id: string; code: string }> {
+    const id = random(10).map(n => letters[n % 32]).join('')
+    const code = random(4).map(n => n % 10).join('')
+    const until = Date.now() + LINK_MS
+    await this.ctx.storage.put({ [`link:${id}`]: { code, token, until } satisfies Link, [`wait:${token}`]: id })
+    await this.wakeBy(until)
+
+    return { id, code }
+  }
+
+  private async link(id: string): Promise<Link | undefined> {
+    const link = await this.ctx.storage.get<Link>(`link:${id}`)
+
+    return link !== undefined && link.until > Date.now() ? link : undefined
+  }
+
+  /** The code to show for a link that is still open. */
+  async codeOf(id: string): Promise<string | null> {
+    const link = await this.link(id)
+
+    return link === undefined || link.name !== undefined ? null : link.code
+  }
+
+  async closeLink(id: string, user: { id: string; name: string }): Promise<boolean> {
+    const link = await this.link(id)
+
+    if (link === undefined || link.name !== undefined) {
+      return false
+    }
+
+    await this.ctx.storage.put({
+      [`link:${id}`]: { ...link, name: user.name } satisfies Link,
+      [`user:${link.token}`]: { user: user.id, at: Date.now() } satisfies Connection,
+    })
+
+    return true
+  }
+
+  async stateOf(token: string): Promise<{ state: 'pending' | 'connected' | 'expired'; name?: string }> {
+    const id = await this.ctx.storage.get<string>(`wait:${token}`)
+    const link = id === undefined ? undefined : await this.link(id)
+
+    return link?.name !== undefined
+      ? { state: 'connected', name: link.name }
+      : { state: link === undefined ? 'expired' : 'pending' }
+  }
+
+  async userOf(token: string): Promise<string | null> {
+    return (await this.ctx.storage.get<Connection>(`user:${token}`))?.user ?? null
+  }
+
+  async disconnect(token: string): Promise<void> {
+    const connection = await this.ctx.storage.get<Connection>(`user:${token}`)
+    await this.ctx.storage.delete([`user:${token}`, ...(connection === undefined ? [] : [`recent:${connection.user}`])])
+  }
+
+  // ---- reports
+
+  report(report: Report, isOwner: boolean, user: string | null, images: string): Promise<Outcome> {
+    return this.inTurn(() => this.handle(report, isOwner, user ?? undefined, images))
+  }
+
+  private async handle(report: Report, isOwner: boolean, user: string | undefined, images: string): Promise<Outcome> {
+    const { PUBLIC_MODE, DAILY_CAP, USER_CAP, ROLE_ID } = this.env
+    const options: Options = {
+      mode: PUBLIC_MODE === 'mention' || PUBLIC_MODE === 'post' ? PUBLIC_MODE : 'off',
+      dailyCap: Number(DAILY_CAP) || 0,
+      userCap: Number(USER_CAP) || 0,
+    }
+    const key = `recent:${isOwner ? 'owner' : user}`
+    const before = (await this.ctx.storage.get<Ledger>('ledger')) ?? EMPTY
+    const recent = isOwner || user !== undefined ? await this.ctx.storage.get<Recent>(key) : undefined
+    const now = Date.now()
+    const sender = { isOwner, ...(user !== undefined && { user }) }
+    const { post, role, mention, reason, ledger, recent: after } = decide(before, recent, report, now, sender, options)
+
+    if (post) {
+      const isGathered = !isOwner && mention && (await this.gather(report, user!, images, now))
+
+      if (!isGathered) {
+        const users = mention ? [user!] : []
+        const isTest = report.event === 'test'
+        const who = users.length > 0 ? undefined : isOwner ? 'Owner' : 'Public user'
+
+        // Remembered only once Discord has it, so a failed post can be sent again.
+        if (!(await this.post(report, { users, images, at: now, isTest, ...((role || isTest) && { role: ROLE_ID }), ...(who && { who }) }))) {
+          return { isDelivered: false, posted: false, reason: 'discord' }
+        }
+
+        if (!isOwner && mention) {
+          await this.openGathering(report, images, now)
+        }
+      }
+    }
+
+    await this.ctx.storage.put({ ledger, ...(after !== undefined && { [key]: after }) })
+
+    return { isDelivered: true, posted: post, reason }
+  }
+
+  // ---- one message for people with the same news. The first is told at once; whoever
+  // follows within the minute shares the next message, when that minute is over.
+
+  private get gatherMs(): number {
+    return Number(this.env.GATHER_MS) || 60_000
+  }
+
+  private nameOf = ({ event, model, id }: Report) => `news:${event}/${model}/${id}`
+
+  private async openGathering(report: Report, images: string, now: number): Promise<void> {
+    const until = now + this.gatherMs
+    await this.ctx.storage.put(this.nameOf(report), { report, images, users: [], until, tries: 0 } satisfies Gathering)
+    await this.wakeBy(until)
+  }
+
+  private async gather(report: Report, user: string, images: string, now: number): Promise<boolean> {
+    const open = await this.ctx.storage.get<Gathering>(this.nameOf(report))
+
+    if (open === undefined) {
+      return false
+    }
+
+    await this.ctx.storage.put(this.nameOf(report), { ...open, images, users: [...new Set([...open.users, user])] })
+    await this.wakeBy(Math.max(open.until, now))
+
+    return true
+  }
+
+  private async wakeBy(at: number): Promise<void> {
+    const set = await this.ctx.storage.getAlarm()
+
+    if (set === null || set > at) {
+      await this.ctx.storage.setAlarm(at)
+    }
+  }
+
+  override alarm(): Promise<void> {
+    return this.inTurn(async () => {
+      const now = Date.now()
+      const wake: number[] = []
+
+      for (const [key, open] of await this.ctx.storage.list<Gathering>({ prefix: 'news:' })) {
+        if (open.until > now) {
+          wake.push(open.until)
+          continue
+        }
+
+        if (open.users.length === 0 || open.tries >= TRIES) {
+          await this.ctx.storage.delete(key)
+          continue
+        }
+
+        const [users, rest] = [open.users.slice(0, MENTIONS), open.users.slice(MENTIONS)]
+        const isPosted = await this.post(open.report, { users, images: open.images, at: now })
+        const until = Date.now() + this.gatherMs
+        const next: Gathering = isPosted ? { ...open, users: rest, until, tries: 0 } : { ...open, until, tries: open.tries + 1 }
+        await this.ctx.storage.put(key, next)
+        wake.push(until)
+      }
+
+      for (const [key, link] of await this.ctx.storage.list<Link>({ prefix: 'link:' })) {
+        if (link.until > now) {
+          wake.push(link.until)
+        } else {
+          await this.ctx.storage.delete([key, `wait:${link.token}`])
+        }
+      }
+
+      if (wake.length > 0) {
+        await this.wakeBy(Math.min(...wake))
+      }
+    })
+  }
+
+  private async post(report: Report, view: View): Promise<boolean> {
+    const event = report.event === 'standard' ? 'standard' : 'routed'
+    const body = message({ ...report, event }, view)
+
+    try {
+      const res = await fetch(`${this.env.DISCORD_WEBHOOK}?wait=true`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(10_000),
+      })
+
+      if (!res.ok) {
+        console.error(`discord answered ${res.status}`)
+      }
+
+      return res.ok
+    } catch {
+      console.error('discord could not be reached')
+
+      return false
+    }
+  }
+}

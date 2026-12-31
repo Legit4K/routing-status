@@ -1,0 +1,640 @@
+import { expect, mock, test } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
+import type { On } from 'claude-code'
+
+const ORG = 'org-1'
+const CONFIG = JSON.stringify({
+  oauthAccount: { organizationUuid: ORG },
+  clientDataCacheSlots: {
+    a: { at: 1, model: 'claude-opus-5-5', org: ORG, data: { atis: 'old0000000000000' } },
+    b: { at: 3, model: 'claude-opus-5-5', org: ORG, data: { cedar_basin: 'x' } },
+    c: { at: 2, model: 'claude-sonnet-5-5', org: ORG, data: { atis: 'deee4b3fb64449d0' } },
+    d: { at: 9, model: 'claude-sonnet-5-5', org: 'someone-else', data: {} },
+  },
+})
+
+/** What the store holds for a model once the effort test confirmed an ID. */
+const routed = (id: string) => ({
+  state: 'routed',
+  routing: { id, effort: 25, standard: 40 },
+  tested: { verdict: 'routed', id, effort: 25, standard: 40, at: 0 },
+  queue: [],
+})
+
+const LINE = {
+  plugin: 'routing-status',
+  component: 'StatusLine',
+  surface: 'terminal',
+  props: { text: null, isManaged: false, isWorking: false, maxRows: 5, columns: 120 },
+} as const
+
+type Live = { status: number; body?: unknown }
+
+type World = {
+  /** Effort test requests made. */
+  asked: number
+  /** Reports that reached the relay, with the headers that say who sent them. */
+  reports: { body: Record<string, unknown>; key?: string; connection?: string }[]
+  /** What the relay answers to a report. */
+  relay: { status: number; body: object }
+  /** Sign-ins: links handed out, how they stand, and the tokens given up again. */
+  links: number
+  state: 'pending' | 'connected' | 'expired'
+  gone: string[]
+  logs: string[]
+  /** Panes closed. */
+  closed: string[]
+}
+
+const RELAY = 'https://relay.example'
+const POSTED = { status: 200, body: { posted: true, reason: 'owner' } }
+
+const world = (over: Partial<World> = {}): World => ({
+  asked: 0,
+  reports: [],
+  relay: POSTED,
+  links: 0,
+  state: 'pending',
+  gone: [],
+  logs: [],
+  closed: [],
+  ...over,
+})
+
+type Opts = {
+  w?: World
+  store?: Record<string, unknown>
+  /** The owner's key file; absent for a public user. */
+  key?: string
+  relayUrl?: string
+  /** False: nothing here can show a pane. */
+  hasPanes?: false
+  seen?: string[]
+  surfaces?: readonly string[]
+  pins?: (string | undefined)[]
+  /** The session's model, changeable mid-test as /model would. */
+  session?: { model: string }
+}
+
+function engine(
+  on: On,
+  model: string,
+  live: Live,
+  { seen = [], surfaces = ['terminal'], pins = [], session = { model }, ...rest }: Opts = {},
+) {
+  const { w = world(), store = {}, key, relayUrl = '' } = rest
+  const clock = mock.clock(on)
+  mock.store(on, store)
+  mock.env(on, { HOME: '/home/u', ROUTING_STATUS_RELAY: relayUrl })
+  on('ui.open', () => ({ value: { isPlaced: rest.hasPanes !== false } }) as never)
+  on('ui.close', (_, e) => {
+    w.closed.push(e.id)
+
+    return { value: undefined } as never
+  })
+  on('command.register', (_, e) => ({ value: { name: e.name } }) as never)
+  on('ui.log', (_, e) => {
+    w.logs.push(e.text)
+
+    return { value: undefined }
+  })
+  // The kit cannot send these on as the engine does, so the header hook never runs
+  // and every test is unclear: verdicts are seeded in the store instead.
+  on('model.complete', () => {
+    w.asked += 1
+
+    return { value: { isAnswered: true, text: '40', usage: {} } } as never
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('classic.PostModelSwitch', () => ({}))
+  on('classic.SessionStart', () => ({}))
+  on('session.surfaces', () => ({ value: surfaces as readonly ('terminal' | 'desktop' | 'vscode' | 'mobile')[] }))
+  on('ui.status', (_, e) => {
+    pins.push(e.text)
+
+    return { value: undefined }
+  })
+  on('session.model', () => ({ value: session.model }))
+  on('session.version', () => ({ value: { version: '2.1.332', base: '2.1.332' } }))
+  on('session.authorize', () => ({ value: { handle: 'h1', kind: 'bearer' as const } }))
+  on('fs.read', (_, e) =>
+    e.path === '/home/u/.claude.json'
+      ? { value: CONFIG }
+      : key !== undefined && e.path === '/home/u/.claude/routing-status/owner-key'
+        ? { value: `${key}\n` }
+        : { deny: 'ENOENT' })
+  on('http.fetch', (_, e) => {
+    const reply = (status: number, text: string) => ({
+      value: { status, ok: status >= 200 && status < 300, headers: {}, text },
+    })
+    const headers = e.init?.headers ?? {}
+
+    if (e.url === `${RELAY}/v1/connect`) {
+      const connection = headers['x-connection']
+
+      if (e.init?.method === 'POST') {
+        w.links += 1
+
+        return reply(200, JSON.stringify({ url: `${RELAY}/connect/link${w.links}`, code: '4821', token: `token-${w.links}` }))
+      }
+
+      if (e.init?.method === 'DELETE') {
+        w.gone.push(connection!)
+
+        return reply(200, '{}')
+      }
+
+      return reply(200, JSON.stringify({ state: w.state, ...(w.state === 'connected' && { name: 'ann' }) }))
+    }
+
+    if (e.url.startsWith(RELAY)) {
+      const { authorization, 'x-connection': connection } = headers
+
+      if (w.relay.status === 200) {
+        w.reports.push({
+          body: JSON.parse(e.init?.body as string),
+          ...(authorization && { key: authorization }),
+          ...(connection && { connection }),
+        })
+      }
+
+      return reply(w.relay.status, JSON.stringify(w.relay.body))
+    }
+
+    seen.push(`${e.url} auth=${e.init?.auth} ua=${e.init?.headers?.['User-Agent']}`)
+
+    return {
+      value: {
+        status: live.status,
+        ok: live.status >= 200 && live.status < 300,
+        headers: {},
+        text: JSON.stringify(live.body ?? {}),
+      },
+    }
+  })
+
+  return clock
+}
+
+async function label($: Engine) {
+  const ui = await $.ui.mount(LINE)
+  const texts = await ui.findAll({ type: 'Text' })
+  await ui.unmount()
+
+  // The first is the row that holds the others.
+  return texts.slice(1).map(t => ({ text: t.text, color: t.props.color }))
+}
+
+const START = { cwd: '/', surface: 'terminal', isInteractive: true } as const
+
+test('a confirmed routing ID shows routed in lime', async ($, on) => {
+  const seen: string[] = []
+  const clock = engine(on, 'claude-sonnet-5-5[1m]', {
+    status: 200,
+    body: { client_data: { atis: 'deee4b3fb64449d0' } },
+  }, { seen, store: { 'model:claude-sonnet-5-5': routed('deee4b3fb64449d0') } })
+  await $.session.start(START)
+  await clock.settle()
+
+  expect(await label($)).toEqual([{ text: 'routed to Sonnet Next', color: '#32CD32' }])
+  expect(seen).toEqual([
+    'https://api.anthropic.com/api/claude_cli/bootstrap?entrypoint=cli&model=claude-sonnet-5-5 auth=h1 ua=claude-code/2.1.332',
+  ])
+})
+
+test('the live answer wins over a cached atis', async ($, on) => {
+  engine(on, 'claude-sonnet-5-5', { status: 200, body: { client_data: { cedar_basin: 'x' } } })
+  await $.session.start(START)
+
+  expect(await label($)).toEqual([{ text: 'not routed to Sonnet Next', color: '#FF3B30' }])
+})
+
+test('a failed live call falls back to the cache and the last verdict, marked (cached)', async ($, on) => {
+  engine(on, 'claude-sonnet-5-5', { status: 500 }, { store: { 'model:claude-sonnet-5-5': routed('deee4b3fb64449d0') } })
+  await $.session.start(START)
+
+  expect((await label($)).map(t => t.text)).toEqual(['routed to Sonnet Next', ' (cached)'])
+})
+
+test('the family comes from the selected model: Opus, in the row and the pinned text', async ($, on) => {
+  const pins: (string | undefined)[] = []
+  const clock = engine(on, 'claude-opus-5-5', { status: 200, body: { client_data: { atis: 'ed131fe87d3784fd' } } },
+    { surfaces: [], pins, store: { 'model:claude-opus-5-5': routed('ed131fe87d3784fd') } })
+  await $.session.start(START)
+  await clock.settle()
+
+  expect(await label($)).toEqual([{ text: 'routed to Opus Next', color: '#32CD32' }])
+  expect(pins.at(-1)).toBe('routed to Opus Next')
+})
+
+test('an old-style id still names its family', async ($, on) => {
+  const clock = engine(on, 'claude-3-5-sonnet-20241022', { status: 200, body: { client_data: { atis: 'x' } } },
+    { store: { 'model:claude-3-5-sonnet-20241022': routed('x') } })
+  await $.session.start(START)
+  await clock.settle()
+
+  expect((await label($)).map(t => t.text)).toEqual(['routed to Sonnet Next'])
+})
+
+test('no live answer and no cached slot is unknown', async ($, on) => {
+  engine(on, 'claude-haiku-5-5', { status: 401 })
+  await $.session.start(START)
+
+  expect((await label($)).map(t => t.text)).toEqual(['routing unknown'])
+})
+
+test('a plain terminal session pins nothing (no duplicate row)', async ($, on) => {
+  const pins: (string | undefined)[] = []
+  engine(on, 'claude-opus-5-5', { status: 200, body: { client_data: {} } }, { pins })
+  await $.session.start(START)
+
+  expect(pins).toEqual([])
+  expect(await label($)).toEqual([{ text: 'not routed to Opus Next', color: '#FF3B30' }])
+})
+
+test('a session no terminal draws (daemon: no surfaces) pins the words', async ($, on) => {
+  const pins: (string | undefined)[] = []
+  engine(on, 'claude-opus-5-5', { status: 200, body: { client_data: {} } }, { surfaces: [], pins })
+  await $.session.start(START)
+
+  expect(pins).toEqual(['not routed to Opus Next'])
+})
+
+test('a model switch checks at once and restarts the 60 s countdown', async ($, on) => {
+  const seen: string[] = []
+  const session = { model: 'claude-opus-5-5' }
+  const clock = engine(on, 'claude-opus-5-5', { status: 200, body: { client_data: {} } }, { seen, session })
+  const models = () => seen.map(line => /model=([\w.-]+)/.exec(line)?.[1])
+
+  await $.session.start(START) // t = 0: opus
+  await clock.advance(50_000) // t = 50 s
+
+  session.model = 'claude-sonnet-5-5'
+  await $.classic.PostModelSwitch({
+    from_model: 'claude-opus-5-5',
+    to_model: 'claude-sonnet-5-5',
+    requested_model: 'sonnet',
+    source: 'command',
+    context_tokens: 0,
+    prompt_cache_warm: false,
+    cache_ttl: '5m',
+    estimated_cache_write_usd: 0,
+    pricing: 'default',
+  })
+  await clock.settle()
+  expect(models()).toEqual(['claude-opus-5-5', 'claude-sonnet-5-5']) // at once, t = 50 s
+  expect(await label($)).toEqual([{ text: 'not routed to Sonnet Next', color: '#FF3B30' }])
+
+  await clock.advance(10_000) // t = 60 s: the old cycle's slot, skipped
+  expect(models()).toHaveLength(2)
+
+  await clock.advance(50_000) // t = 110 s: 60 s after the switch
+  expect(models()).toEqual(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-5'])
+})
+
+test('a prompt with the model unchanged makes no live call', async ($, on) => {
+  const seen: string[] = []
+  const clock = engine(on, 'claude-opus-5-5', { status: 200, body: { client_data: {} } }, { seen })
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  await $.session.start(START)
+
+  await $.prompt.submit({ text: 'hi' } as never)
+  await clock.settle()
+  expect(seen).toHaveLength(1)
+})
+
+const SPENT = { plugin: 'session-cost', key: 'parts' } as const
+
+test('the session-cost figure ends the same row', async ($, on) => {
+  engine(on, 'claude-opus-5-5', { status: 200, body: { client_data: {} } })
+  const parts = [{ text: '≈$1.23 · ' }, { text: '━━', color: 'rate_limit_fill' }]
+  on('state.get', SPENT, () => ({ value: { value: parts, version: 1 } }))
+  await $.session.start(START)
+
+  expect((await label($)).find(t => t.color === 'rate_limit_fill')?.text).toBe('━━')
+
+  // One row: the routing words and the figure share their parent Box.
+  const ui = await $.ui.mount(LINE)
+  const rows = (await ui.findAll({ type: 'Box' })).map(box => box.text)
+  await ui.unmount()
+  expect(rows).toContain('not routed to Opus Next · ≈$1.23 · ━━')
+})
+
+test('the pinned words carry the figure too', async ($, on) => {
+  const pins: (string | undefined)[] = []
+  engine(on, 'claude-opus-5-5', { status: 200, body: { client_data: {} } }, { surfaces: [], pins })
+  on('state.get', SPENT, () => ({ value: { value: [{ text: '≈$0.4200' }], version: 1 } }))
+  await $.session.start(START)
+
+  expect(pins).toEqual(['not routed to Opus Next · ≈$0.4200'])
+})
+
+test('/clear checks again at once; a compaction does not', async ($, on) => {
+  const seen: string[] = []
+  const clock = engine(on, 'claude-opus-5-5', { status: 200, body: { client_data: {} } }, { seen })
+  await $.session.start(START)
+
+  await $.classic.SessionStart({ source: 'compact' })
+  await clock.settle()
+  expect(seen).toHaveLength(1)
+
+  await $.classic.SessionStart({ source: 'clear' })
+  await clock.settle()
+  expect(seen).toHaveLength(2)
+})
+
+test('the row is one Text, so a narrow window wraps it as a sentence', async ($, on) => {
+  engine(on, 'claude-opus-5-5', { status: 500 })
+  on('state.get', SPENT, () => ({ value: { value: [{ text: '≈$1.23' }], version: 1 } }))
+  await $.session.start(START)
+  const ui = await $.ui.mount(LINE)
+  const [row] = await ui.findAll({ type: 'Text' })
+  await ui.unmount()
+
+  expect(row?.text).toBe('not routed to Opus Next (cached) · ≈$1.23')
+})
+
+// ---- the alerts
+
+const A = 'aaaaaaaaaaaaaaaa'
+const M = 'claude-opus-5-5'
+const live = (atis?: string): Live => ({ status: 200, body: { client_data: atis === undefined ? {} : { atis } } })
+const FACTS = { model: M, id: A, effort: 25, standard: 40 }
+const ANN = { connection: { token: 'ann-token', name: 'ann' } }
+
+/** A store right after a confirmed test, the alert still to be sent. */
+const fresh = (more: object = {}) => ({
+  [`model:${M}`]: { ...routed(A), queue: [{ event: 'routed', ...FACTS, at: 0 }], ...more },
+})
+const run = async ($: Engine, args: string) =>
+  (await $.command.run({ command: 'routing', args } as never)).text ?? ''
+
+test('an ID with the standard effort number shows not routed', async ($, on) => {
+  const tested = { verdict: 'same', id: A, effort: 40, standard: 40, at: 0 }
+  engine(on, M, live(A), { store: { [`model:${M}`]: { state: 'standard', queue: [], tested } } })
+  await $.session.start(START)
+
+  expect(await label($)).toEqual([{ text: 'not routed to Opus Next', color: '#FF3B30' }])
+  const said = await run($, '')
+  expect(said).toContain('Opus 5.5: standard.')
+  expect(said).toContain(`Has routing ID ${A}, but the effort number is the standard one (40).`)
+})
+
+test('a test whose requests did not get their headers is unclear and alerts nobody', async ($, on) => {
+  const w = world()
+  const clock = engine(on, M, live(A), { w, key: 'k', relayUrl: RELAY })
+  await $.session.start(START)
+  await clock.settle()
+
+  expect((await label($)).map(t => t.text)).toEqual(['routed to Opus Next (unconfirmed)'])
+  await clock.advance(60_000)
+  expect([w.asked, w.reports.length]).toEqual([2, 0])
+})
+
+test('no routing ID: no test request is made', async ($, on) => {
+  const w = world()
+  const clock = engine(on, M, live(), { w })
+  await $.session.start(START)
+  await clock.settle()
+
+  expect(w.asked).toBe(0)
+})
+
+test('the owner is reported with the key and their Discord, once, without a notice', async ($, on) => {
+  const w = world()
+  const clock = engine(on, M, live(A), { w, key: 'k', relayUrl: RELAY, store: { ...fresh(), ...ANN } })
+  await $.session.start(START)
+  await clock.settle()
+  await clock.advance(180_000)
+
+  expect(w.reports).toEqual([{ body: { event: 'routed', ...FACTS }, key: 'Bearer k', connection: 'ann-token' }])
+  expect([w.asked, w.logs.length]).toEqual([0, 0])
+})
+
+test('someone connected: reported at once, no notice needed, and again when de-routed', async ($, on) => {
+  const w = world()
+  const bootstrap = live(A)
+  const clock = engine(on, M, bootstrap, { w, relayUrl: RELAY, store: { ...fresh(), ...ANN } })
+  await $.session.start(START)
+  await clock.settle()
+  expect(w.reports).toEqual([{ body: { event: 'routed', ...FACTS }, connection: 'ann-token' }])
+
+  bootstrap.body = { client_data: {} }
+  await clock.advance(60_000)
+  expect(w.reports).toHaveLength(1)
+  await clock.advance(60_000)
+  expect(w.reports[1]).toEqual({ body: { event: 'standard', ...FACTS }, connection: 'ann-token' })
+  expect(w.logs).toEqual([])
+})
+
+test('a failing bootstrap call is no news', async ($, on) => {
+  const w = world()
+  const bootstrap = live(A)
+  const clock = engine(on, M, bootstrap, { w, relayUrl: RELAY, store: { [`model:${M}`]: routed(A), ...ANN } })
+  await $.session.start(START)
+  bootstrap.status = 500
+  await clock.advance(600_000)
+
+  expect(w.reports).toEqual([])
+})
+
+test('nobody in particular is told first; the report follows 10 minutes later, with nothing about them', async ($, on) => {
+  const w = world()
+  const clock = engine(on, M, live(A), { w, relayUrl: RELAY, store: fresh() })
+  await $.session.start(START)
+  await clock.settle()
+  expect(w.logs).toHaveLength(1)
+  expect(w.logs[0]).toContain('Public user')
+  expect(w.logs[0]).toContain('/routing setup')
+
+  await clock.advance(540_000)
+  expect(w.reports).toEqual([])
+  await clock.advance(120_000)
+  expect(w.reports).toEqual([{ body: { event: 'routed', ...FACTS } }])
+  expect(w.logs).toHaveLength(1)
+})
+
+test('where nobody can read the notice, nothing is reported', async ($, on) => {
+  const w = world()
+  const clock = engine(on, M, live(A), { w, relayUrl: RELAY, surfaces: [], store: fresh() })
+  await $.session.start(START)
+  await clock.settle()
+  await clock.advance(1_200_000)
+
+  expect([w.logs, w.reports]).toEqual([[], []])
+})
+
+test('nobody in particular being de-routed is not reported', async ($, on) => {
+  const w = world()
+  const clock = engine(on, M, live(), { w, relayUrl: RELAY, store: { [`model:${M}`]: routed(A), notice: -600_000 } })
+  await $.session.start(START)
+  await clock.settle()
+  await clock.advance(120_000)
+
+  expect(w.reports).toEqual([])
+})
+
+test('the relay down: the alert waits and goes out once when it is back', async ($, on) => {
+  const w = world({ relay: { status: 503, body: {} } })
+  const clock = engine(on, M, live(A), { w, relayUrl: RELAY, store: { ...fresh(), ...ANN } })
+  await $.session.start(START)
+  await clock.settle()
+  await clock.advance(120_000)
+  expect(w.reports).toEqual([])
+  w.relay = POSTED
+  await clock.advance(120_000)
+  expect(w.reports).toHaveLength(1)
+})
+
+test('an alert queued by an older version, with its list of targets, still goes out', async ($, on) => {
+  const w = world()
+  const old = { ...routed(A), queue: [{ event: 'routed', ...FACTS, at: 0, to: ['central', '123'] }] }
+  const clock = engine(on, M, live(A), { w, relayUrl: RELAY, store: { [`model:${M}`]: old, ...ANN } })
+  await $.session.start(START)
+  await clock.settle()
+
+  expect(w.reports.map(r => r.body)).toEqual([{ event: 'routed', ...FACTS }])
+})
+
+test('another session holds the lease: this one neither tests nor sends until it runs out', async ($, on) => {
+  const w = world()
+  const store = { ...fresh({ leaseUntil: 90_000 }), ...ANN }
+  const clock = engine(on, M, live(A), { w, relayUrl: RELAY, store })
+  await $.session.start(START)
+  await clock.settle()
+  await clock.advance(60_000)
+  expect(w.reports).toEqual([])
+
+  await clock.advance(60_000)
+  expect(w.reports).toHaveLength(1)
+})
+
+test('signed out on the relay: the person is told, and the alert goes out without them', async ($, on) => {
+  const w = world({ relay: { status: 401, body: { error: 'not connected' } } })
+  const store = { ...fresh(), ...ANN, notice: -600_000 }
+  const clock = engine(on, M, live(A), { w, relayUrl: RELAY, store })
+  await $.session.start(START)
+  await clock.settle()
+  expect(w.logs.at(-1)).toContain('no longer connected')
+
+  w.relay = POSTED
+  await clock.advance(60_000)
+  expect(w.reports).toEqual([{ body: { event: 'routed', ...FACTS } }])
+  expect(await run($, '')).toContain('Discord: not connected')
+})
+
+test('a wrong owner key is not taken for a lost sign-in', async ($, on) => {
+  const w = world({ relay: { status: 401, body: { error: 'wrong key' } } })
+  const clock = engine(on, M, live(A), { w, key: 'k', relayUrl: RELAY, store: { ...fresh(), ...ANN } })
+  await $.session.start(START)
+  await clock.settle()
+
+  const said = await run($, '')
+  expect(said).toContain('Discord: connected as @ann.')
+  expect(said).toContain('Last alert: owner key refused.')
+  expect(said).toContain('Alerts waiting to be sent: 1.')
+})
+
+// ---- connecting a Discord account
+
+const SETUP = {
+  plugin: 'routing-status',
+  component: 'Pane',
+  requestId: 'routing-setup',
+  props: {
+    title: 'Connect your Discord',
+    isFocused: true,
+    bodyColumns: 80,
+    placement: 'inline',
+    scroll: { offset: 0, bodyRows: 11 },
+    view: {},
+  },
+} as const
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`/routing setup shows the link and code, waits, and says when it is done (${surface})`, async ($, on) => {
+    const w = world()
+    const clock = engine(on, M, live(), { w, relayUrl: RELAY })
+    await $.session.start(START)
+    const said = await run($, 'setup')
+    expect(said).toContain(`${RELAY}/connect/link1`)
+    expect(said).toContain('4821')
+    expect(said).toContain('https://discord.gg/devmode')
+
+    const ui = await $.ui.mount({ ...SETUP, surface })
+    expect((await ui.find({ type: 'Text', text: /4821/ })) !== undefined).toBe(true)
+    const links = (await ui.findAll({ type: 'Link' })).map(l => l.props.href)
+    expect(links).toEqual(['https://discord.gg/devmode', `${RELAY}/connect/link1`])
+    await ui.unmount()
+
+    await clock.advance(9_000)
+    expect(w.closed).toEqual([])
+    w.state = 'connected'
+    await clock.advance(3_000)
+    expect(w.closed).toEqual(['routing-setup'])
+    expect(w.logs.at(-1)).toContain('Connected as @ann')
+    expect(await run($, '')).toContain('Discord: connected as @ann.')
+    expect(await run($, 'setup')).toContain('connected as @ann')
+    expect(w.links).toBe(1) // no second link for someone already connected
+  })
+}
+
+test('/routing setup: Skip ends the waiting, even if the sign-in is finished later', async ($, on) => {
+  const w = world()
+  const clock = engine(on, M, live(), { w, relayUrl: RELAY })
+  await $.session.start(START)
+  await run($, 'setup')
+  const ui = await $.ui.mount({ ...SETUP, surface: 'terminal' })
+  await ui.press({ key: 'skip' })
+  await ui.unmount()
+  expect(w.closed).toEqual(['routing-setup'])
+  expect(w.logs.at(-1)).toContain('Skipped')
+
+  w.state = 'connected'
+  await clock.advance(30_000)
+  expect(await run($, '')).toContain('Discord: not connected')
+})
+
+test('/routing setup: an expired link says so', async ($, on) => {
+  const w = world({ state: 'expired' })
+  const clock = engine(on, M, live(), { w, relayUrl: RELAY })
+  await $.session.start(START)
+  await run($, 'setup')
+  await clock.advance(3_000)
+
+  expect(w.logs.at(-1)).toContain('has expired')
+})
+
+test('/routing disconnect tells the relay and forgets the account', async ($, on) => {
+  const w = world()
+  engine(on, M, live(), { w, relayUrl: RELAY, store: ANN })
+  await $.session.start(START)
+
+  expect(await run($, 'disconnect')).toContain('Disconnected @ann')
+  expect(w.gone).toEqual(['ann-token'])
+  expect(await run($, 'disconnect')).toContain('No Discord is connected')
+})
+
+test('/routing test is for the owner; the commands of version 1 show what there is now', async ($, on) => {
+  const w = world()
+  engine(on, M, live(), { w, relayUrl: RELAY })
+  await $.session.start(START)
+
+  expect(await run($, 'test')).toContain('Only the owner')
+  expect(w.reports).toEqual([])
+  for (const old of ['alerts add https://discord.com/api/webhooks/1/x', 'owner Ann', 'alerts']) {
+    const said = await run($, old)
+    expect(said).toContain('/routing setup')
+    expect(said.includes('/routing test')).toBe(false)
+  }
+})
+
+test('/routing test sends the owner’s test, also by its old name', async ($, on) => {
+  const w = world()
+  engine(on, M, live(), { w, key: 'k', relayUrl: RELAY })
+  await $.session.start(START)
+
+  expect(await run($, 'test')).toBe('Test alert: posted')
+  expect(await run($, 'alerts test')).toBe('Test alert: posted')
+  expect(w.reports.map(r => r.body.event)).toEqual(['test', 'test'])
+})

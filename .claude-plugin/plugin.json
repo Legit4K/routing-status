@@ -1,0 +1,10 @@
+{
+  "name": "routing-status",
+  "version": "2.0.1",
+  "description": "Shows when Claude Code routes you to a different model variant, confirmed by an effort test, and mentions you on Discord when it does",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "Legit4K"
+  },
+  "license": "LicenseRef-PolyForm-Strict-1.0.0"
+}

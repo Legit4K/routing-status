@@ -1,0 +1,144 @@
+// The relay's memory and its posting rules. Pure: the worker stores what comes back.
+
+import { parseModel } from '../../hooks/alert.ts'
+import type { Facts } from '../../hooks/alert.ts'
+
+export const DAY = 86_400_000
+const WINDOW = 7 * DAY
+/** The same news about the same person this soon is a second computer or a retry. */
+const REPEAT = DAY / 144
+/** The classes a stranger may name, so nobody can put a word of their own in the channel. */
+const FAMILIES = ['opus', 'sonnet', 'haiku', 'fable']
+
+/** `test` is the owner's own check that the relay reaches the channel. */
+export type Report = Facts & { event: 'routed' | 'standard' | 'test' }
+
+/** Who sent it: the owner, someone signed in with Discord (`user`, their ID), or neither. */
+export type Sender = { isOwner: boolean; user?: string }
+
+export type Options = {
+  /** What others than the owner get: posts that mention them, posts alone, or nothing. */
+  mode: 'mention' | 'post' | 'off'
+  /** Posts per UTC day about people who are not signed in. */
+  dailyCap: number
+  /** Posts per UTC day about one person who is. */
+  userCap: number
+}
+
+export type Ledger = {
+  /** "class/routing ID" → when a routing to it was last reported. */
+  variants: Record<string, number>
+  /** class → when the owner was last routed in it. */
+  classes: Record<string, number>
+  today: { day: number; posts: number }
+}
+
+/** The last news about one person. */
+export type Recent = { news: string; at: number; day: number; posts: number }
+
+export type Decision = {
+  post: boolean
+  /** Whether to ping the role, and the person it is about. */
+  role: boolean
+  mention: boolean
+  reason: string
+  ledger: Ledger
+  recent?: Recent
+}
+
+export const EMPTY: Ledger = { variants: {}, classes: {}, today: { day: 0, posts: 0 } }
+
+const within = (times: Record<string, number>, now: number) =>
+  Object.fromEntries(Object.entries(times).filter(([, at]) => now - at < WINDOW))
+
+export function decide(
+  before: Ledger,
+  recent: Recent | undefined,
+  report: Report,
+  now: number,
+  { isOwner, user }: Sender,
+  { mode, dailyCap, userCap }: Options,
+): Decision {
+  const day = Math.floor(now / DAY)
+  const ledger: Ledger = {
+    variants: within(before.variants, now),
+    classes: within(before.classes, now),
+    today: before.today.day === day ? before.today : { day, posts: 0 },
+  }
+  const skip = (reason: string): Decision => ({ post: false, role: false, mention: false, reason, ledger })
+
+  if (report.event === 'test') {
+    return isOwner ? { ...skip('owner'), post: true, mention: user !== undefined } : skip('owner-only')
+  }
+
+  if (!isOwner && mode === 'off') {
+    return skip('public-off')
+  }
+
+  const isRouted = report.event === 'routed'
+  const family = parseModel(report.model)?.family ?? report.model
+  const variant = `${family}/${report.id}`
+  const seen: Ledger = isRouted ? { ...ledger, variants: { ...ledger.variants, [variant]: now } } : ledger
+
+  if (isOwner || user !== undefined) {
+    const news = `${report.event} ${report.model} ${report.id}`
+    const posts = recent?.day === day ? recent.posts : 0
+
+    if (recent?.news === news && now - recent.at < REPEAT) {
+      return skip('repeat')
+    }
+
+    if (!isOwner && posts >= userCap) {
+      return skip('daily-cap')
+    }
+
+    return {
+      post: true,
+      role: isOwner && isRouted && !(family in ledger.classes),
+      mention: user !== undefined && (isOwner || mode === 'mention'),
+      reason: isOwner ? 'owner' : 'signed-in',
+      ledger: isOwner && isRouted ? { ...seen, classes: { ...ledger.classes, [family]: now } } : seen,
+      recent: { news, at: now, day, posts: posts + 1 },
+    }
+  }
+
+  if (!isRouted) {
+    return skip('not-signed-in')
+  }
+
+  if (variant in ledger.variants) {
+    return { ...skip('recent-variant'), ledger: seen }
+  }
+
+  if (ledger.today.posts >= dailyCap) {
+    return skip('daily-cap')
+  }
+
+  return {
+    ...skip('new-variant'),
+    post: true,
+    ledger: { ...seen, today: { day, posts: ledger.today.posts + 1 } },
+  }
+}
+
+const isEffort = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 1000
+
+/** A report rebuilt from checked fields, or null. Nothing else a caller sent is used. */
+export function parseReport(body: unknown, isOwner: boolean): Report | null {
+  if (typeof body !== 'object' || body === null) {
+    return null
+  }
+
+  const { event, model, id, effort, standard } = body as Record<string, unknown>
+  const isEvent = event === 'routed' || event === 'standard' || (event === 'test' && isOwner)
+
+  if (!isEvent || typeof model !== 'string' || typeof id !== 'string' || !isEffort(effort) || !isEffort(standard)) {
+    return null
+  }
+
+  const family = parseModel(model)?.family
+  const isKnownFamily = family !== undefined && (isOwner || FAMILIES.includes(family))
+  const isId = isOwner ? /^[\w-]{4,64}$/.test(id) : /^[0-9a-f]{8,64}$/.test(id)
+
+  return isKnownFamily && isId && effort !== standard ? { event, model, id, effort, standard } : null
+}

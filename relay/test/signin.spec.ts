@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict'
+import { after, before, test } from 'node:test'
+
+import { call, KEY, REPORT, ROLE, start } from './relay.ts'
+import type { World } from './relay.ts'
+
+const GATHER = 1500
+let w: World
+let ip = 0
+/** Each caller has an address of their own. */
+const from = () => ({ 'cf-connecting-ip': `10.0.0.${++ip}` })
+
+before(async () => {
+  w = await start({ GATHER_MS: String(GATHER) })
+}, { timeout: 40_000 })
+after(() => w.stop())
+
+const open = async () => (await call(w, 'POST', '/v1/connect', from())).body as { url: string; code: string; token: string }
+const stateOf = async (token: string) => (await call(w, 'GET', '/v1/connect', { ...from(), 'x-connection': token })).body
+
+/** Goes through the pages as a browser does. */
+async function signIn(link: { url: string; code: string }, person: { id: string; username: string }) {
+  const path = new URL(link.url).pathname
+  const page = await call(w, 'GET', path, from())
+  assert.equal(page.status, 200)
+  assert.ok(page.text.includes(`>${link.code}<`))
+  const cookie = page.headers.get('set-cookie')!
+  assert.match(cookie, /HttpOnly; Secure; SameSite=Lax/)
+  const next = new URL(/class="button" href="([^"]+)"/.exec(page.text)![1]!.replaceAll('&#38;', '&'))
+  assert.equal(next.origin + next.pathname, 'https://discord.com/oauth2/authorize')
+  assert.deepEqual(
+    ['client_id', 'scope', 'redirect_uri'].map(k => next.searchParams.get(k)),
+    ['42', 'identify', `${w.base}/connect/callback`],
+  )
+  const code = `code-${person.id}-${Math.random()}`
+  w.people[code] = person
+  const state = next.searchParams.get('state')!
+  return call(w, 'GET', `/connect/callback?code=${code}&state=${state}`, { ...from(), cookie: cookie.split(';')[0]! })
+}
+
+const connect = async (id: string, username: string) => {
+  const link = await open()
+  assert.equal((await signIn(link, { id, username })).status, 200)
+  return link.token
+}
+const report = (token: string | undefined, over: object = {}, key?: string) =>
+  call(w, 'POST', '/v1/report', {
+    ...from(),
+    ...(token !== undefined && { 'x-connection': token }),
+    ...(key !== undefined && { authorization: `Bearer ${key}` }),
+  }, { ...REPORT, ...over })
+const wait = (ms: number) => new Promise(done => setTimeout(done, ms))
+
+const ANN = '111111111111111111'
+const BEN = '222222222222222222'
+const CAT = '333333333333333333'
+const OWNER = '999999999999999999'
+
+test('signing in: the terminal waits, the browser goes through Discord, both learn the name', async () => {
+  const link = await open()
+  assert.match(link.url, /\/connect\/[a-z2-7]{10}$/)
+  assert.match(link.code, /^\d{4}$/)
+  assert.deepEqual(await stateOf(link.token), { state: 'pending' })
+  const done = await signIn(link, { id: ANN, username: 'ann.b' })
+  assert.ok(done.text.includes('@ann.b'))
+  assert.ok(done.text.includes('https://discord.gg/devmode'))
+  assert.deepEqual(await stateOf(link.token), { state: 'connected', name: 'ann.b' })
+  assert.equal(w.revoked.length, 1) // Discord's token was given back
+  assert.equal((await call(w, 'GET', new URL(link.url).pathname, from())).status, 410) // and the link is used up
+})
+
+test('a browser that never saw the code cannot finish somebody else’s sign-in', async () => {
+  const link = await open()
+  const state = link.url.split('/').at(-1)!
+  w.people['stolen'] = { id: BEN, username: 'ben' }
+  const other = (await open()).url.split('/').at(-1)!
+  for (const cookie of [undefined, `connect=${other}`, 'connect=']) {
+    const res = await call(w, 'GET', `/connect/callback?code=stolen&state=${state}`, { ...from(), ...(cookie && { cookie }) })
+    assert.equal(res.status, 410)
+  }
+  assert.deepEqual(await stateOf(link.token), { state: 'pending' })
+})
+
+test('declined, a code Discord does not know, and odd links end politely and connect nobody', async () => {
+  const link = await open()
+  const id = link.url.split('/').at(-1)!
+  const cookie = `connect=${id}`
+  const declined = await call(w, 'GET', `/connect/callback?error=access_denied&state=${id}`, { ...from(), cookie })
+  assert.ok(declined.text.includes('Nothing was saved'))
+  assert.equal((await call(w, 'GET', `/connect/callback?code=made-up&state=${id}`, { ...from(), cookie })).status, 502)
+  assert.equal((await call(w, 'GET', '/connect/aaaaaaaaaa', from())).status, 410)
+  assert.equal((await call(w, 'GET', '/connect/%3Cscript%3E', from())).status, 404)
+  assert.deepEqual(await stateOf(link.token), { state: 'pending' })
+  assert.deepEqual(await stateOf('f'.repeat(64)), { state: 'expired' })
+})
+
+test('a name cannot carry markup into the page', async () => {
+  const done = await signIn(await open(), { id: CAT, username: '<img src=x>' })
+  assert.equal(done.text.includes('<img'), false)
+  assert.match(done.headers.get('content-security-policy')!, /default-src 'none'/)
+})
+
+test('people with the same news: the first is told at once, the others share the next message', async () => {
+  const [ann, ben, cat] = [await connect(ANN, 'ann'), await connect(BEN, 'ben'), await connect(CAT, 'cat')]
+  w.posts.length = 0
+  for (const token of [ann, ben, cat]) assert.equal((await report(token)).body.posted, true)
+  assert.deepEqual(w.posts.map(p => p.content), [`<@${ANN}>`])
+  assert.deepEqual(w.posts[0].allowed_mentions, { parse: [], roles: [], users: [ANN] })
+  await wait(GATHER + 700)
+  assert.deepEqual(w.posts.map(p => p.content), [`<@${ANN}>`, `<@${BEN}> <@${CAT}>`])
+
+  // De-routed is other news, and is told at once again.
+  assert.equal((await report(ann, { event: 'standard' })).body.posted, true)
+  assert.equal(w.posts.at(-1).content, `<@${ANN}>`)
+  assert.equal(w.posts.at(-1).embeds[0].footer.text, 'discord.gg/devmode')
+})
+
+test('Discord down while people are gathered: they are told when it is back', async () => {
+  const [ann, ben] = [await connect(ANN, 'ann'), await connect(BEN, 'ben')]
+  const news = { id: 'cccccccccccccccc' }
+  w.posts.length = 0
+  await report(ann, news)
+  await report(ben, news)
+  w.answer = 500
+  await wait(GATHER + 500)
+  assert.equal(w.posts.length, 1)
+  w.answer = 200
+  await wait(GATHER + 700)
+  assert.deepEqual(w.posts.map(p => p.content), [`<@${ANN}>`, `<@${BEN}>`])
+})
+
+test('the owner: the role first, then them; when de-routed only them', async () => {
+  const token = await connect(OWNER, 'legit')
+  w.posts.length = 0
+  await report(token, {}, KEY)
+  await report(token, { event: 'standard' }, KEY)
+  assert.deepEqual(w.posts.map(p => p.content), [`<@&${ROLE}> <@${OWNER}>`, `<@${OWNER}>`])
+  assert.deepEqual(w.posts[0].allowed_mentions, { parse: [], roles: [ROLE], users: [OWNER] })
+
+  // A test, twice in a row: like the routed one, but the role is not notified.
+  for (let i = 0; i < 2; i++) assert.equal((await report(token, { event: 'test' }, KEY)).body.posted, true)
+  assert.equal(w.posts.length, 4)
+  assert.equal(w.posts[3].content, `<@&${ROLE}> <@${OWNER}>`)
+  assert.deepEqual(w.posts[3].allowed_mentions, { parse: [], roles: [], users: [OWNER] })
+})
+
+test('disconnected: the token is worth nothing, and the mod is told instead of posting namelessly', async () => {
+  const token = await connect(BEN, 'ben')
+  assert.equal((await call(w, 'DELETE', '/v1/connect', { ...from(), 'x-connection': token })).status, 200)
+  w.posts.length = 0
+  const refused = await report(token, { id: 'dddddddddddddddd' })
+  assert.deepEqual([refused.status, refused.body], [401, { error: 'not connected' }])
+  assert.equal(w.posts.length, 0)
+})

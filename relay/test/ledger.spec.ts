@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { DAY, decide, EMPTY, parseReport } from '../src/ledger.ts'
+import type { Options, Recent, Report, Sender } from '../src/ledger.ts'
+
+const T0 = Date.UTC(2026, 11, 31, 12)
+const MIN = 1 / 1440
+const A = 'aaaaaaaaaaaaaaaa'
+const B = 'bbbbbbbbbbbbbbbb'
+const on = (id = A, model = 'claude-opus-5-5'): Report => ({ event: 'routed', model, id, effort: 25, standard: 40 })
+const off = (id = A): Report => ({ ...on(id), event: 'standard' })
+const OWNER: Sender = { isOwner: true, user: '1' }
+const ANN: Sender = { isOwner: false, user: '2' }
+const BEN: Sender = { isOwner: false, user: '3' }
+const NOBODY: Sender = { isOwner: false }
+const OPTIONS: Options = { mode: 'mention', dailyCap: 3, userCap: 4 }
+
+/** Runs reports in order, keeping the memory; says for each what was posted and who was pinged. */
+function play(steps: [day: number, Report, Sender][], options = OPTIONS): string[] {
+  let ledger = EMPTY
+  const recent: Record<string, Recent | undefined> = {}
+  return steps.map(([at, report, who]) => {
+    const key = who.user ?? (who.isOwner ? 'owner' : '-')
+    const d = decide(ledger, recent[key], report, T0 + at * DAY, who, options)
+    ledger = d.ledger
+    if (d.recent) recent[key] = d.recent
+    return d.post ? ['post', ...(d.role ? ['role'] : []), ...(d.mention ? ['person'] : [])].join('+') : d.reason
+  })
+}
+
+test('the role is for the owner alone: pinged with them when routed, never when de-routed', () => {
+  assert.deepEqual(play([[0, on(), ANN], [0, on(), OWNER], [1, off(), OWNER]]), [
+    'post+person', 'post+role+person', 'post+person',
+  ])
+})
+
+test('the role rests for 7 days per class, counting only the owner’s own routings', () => {
+  assert.deepEqual(
+    play([[0, on(), OWNER], [2, on(B), OWNER], [3, on(A, 'claude-sonnet-5-5'), OWNER], [8, on(), ANN], [9.1, on(), OWNER]]),
+    ['post+role+person', 'post+person', 'post+role+person', 'post+person', 'post+role+person'],
+  )
+})
+
+test('everyone signed in hears each time about themselves, whoever was routed before', () => {
+  assert.deepEqual(play([[0, on(), ANN], [0, on(), BEN], [1, off(), ANN], [2, on(), ANN]]), Array(4).fill('post+person'))
+})
+
+test('the same news about the same person within 10 minutes is said once', () => {
+  assert.deepEqual(play([[0, on(), ANN], [2 * MIN, on(), ANN], [3 * MIN, off(), ANN], [4 * MIN, on(), ANN]]), [
+    'post+person', 'repeat', 'post+person', 'post+person',
+  ])
+  assert.deepEqual(play([[0, on(), OWNER], [MIN, on(), OWNER], [11 * MIN, on(), OWNER]]), ['post+role+person', 'repeat', 'post+person'])
+})
+
+test('one person has a daily limit; the owner has none', () => {
+  const flips = (who: Sender) => play(Array.from({ length: 6 }, (_, i) => [i * MIN, i % 2 ? off() : on(), who]))
+  assert.deepEqual(flips(ANN).map(r => r.startsWith('post')), [true, true, true, true, false, false])
+  assert.equal(flips(ANN)[4], 'daily-cap')
+  assert.equal(flips(OWNER).every(r => r.startsWith('post')), true)
+})
+
+test('not signed in: a variant once in 7 days, never de-routed, never a ping, with a daily limit', () => {
+  assert.deepEqual(play([[0, on(), NOBODY], [1, on(), NOBODY], [1, off(), NOBODY], [9, on(), NOBODY]]), [
+    'post', 'recent-variant', 'not-signed-in', 'post',
+  ])
+  assert.deepEqual(play([[0, on(), ANN], [0, on(), NOBODY]]), ['post+person', 'recent-variant'])
+  assert.deepEqual(play(['1', '2', '3', '4'].map(c => [0, on(c.repeat(16)), NOBODY])), ['post', 'post', 'post', 'daily-cap'])
+})
+
+test('the modes: post drops the mention, off drops the post, and the owner is not affected', () => {
+  const steps: [number, Report, Sender][] = [[0, on(), ANN], [0, on(B), NOBODY], [0, on(), OWNER]]
+  assert.deepEqual(play(steps, { ...OPTIONS, mode: 'post' }), ['post', 'post', 'post+role+person'])
+  assert.deepEqual(play(steps, { ...OPTIONS, mode: 'off' }), ['public-off', 'public-off', 'post+role+person'])
+})
+
+test('an owner who is not signed in still pings the role', () => {
+  assert.deepEqual(play([[0, on(), { isOwner: true }], [0, off(), { isOwner: true }]]), ['post+role', 'post'])
+})
+
+test('a test mentions the owner and changes nothing: the next real routing still pings the role', () => {
+  const check: Report = { ...on(), event: 'test' }
+  assert.deepEqual(play([[0, check, OWNER], [0, check, OWNER], [0, on(), OWNER]]), ['post+person', 'post+person', 'post+role+person'])
+  assert.deepEqual(play([[0, check, ANN]]), ['owner-only'])
+})
+
+test('memory older than the window is dropped', () => {
+  const first = decide(EMPTY, undefined, on(), T0, NOBODY, OPTIONS)
+  const d = decide(first.ledger, undefined, on(B), T0 + 9 * DAY, NOBODY, OPTIONS)
+  assert.deepEqual(Object.keys(d.ledger.variants), [`opus/${B}`])
+})
+
+test('a report is rebuilt from checked fields; anything odd is refused', () => {
+  const ok = { event: 'routed', model: 'claude-opus-5-5', id: A, effort: 25, standard: 40 }
+  assert.deepEqual(parseReport({ ...ok, extra: 'x', user: '1' }, false), ok)
+  const bad: unknown[] = [
+    null, [], 'x', {}, { ...ok, event: 'other' }, { ...ok, event: 'test' }, { ...ok, model: 'claude-opus-5-5 <@&1>' },
+    { ...ok, model: 'claude-scam-1-0' }, { ...ok, id: '@everyone' }, { ...ok, id: 'free-nitro-example' },
+    { ...ok, id: 'a'.repeat(65) }, { ...ok, effort: '25' }, { ...ok, effort: 40 }, { ...ok, effort: -1 },
+    { ...ok, effort: 2.5 }, { ...ok, standard: 1e9 },
+  ]
+  for (const b of bad) assert.equal(parseReport(b, false), null, JSON.stringify(b))
+})
+
+test('the owner may send a new kind of ID or class, still without markup', () => {
+  const r = { event: 'routed', model: 'claude-newname-6-0', id: 'pin_New-1', effort: 25, standard: 40 }
+  assert.deepEqual(parseReport(r, true), r)
+  assert.equal(parseReport({ ...r, id: '`@everyone`' }, true), null)
+  assert.equal(parseReport({ ...r, event: 'test' }, true)?.event, 'test')
+})

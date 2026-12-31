@@ -1,0 +1,90 @@
+// What a Discord message says. Every word in it comes from here or from checked parts.
+
+import { INVITE, parseModel } from '../../hooks/alert.ts'
+import type { Alert } from '../../hooks/alert.ts'
+
+const EMERALD = 0x10b981
+const ROSE = 0xf43f5e
+
+export type Embed = {
+  title?: string
+  color: number
+  image?: { url: string }
+  footer: { text: string }
+}
+
+/** The part of a routing ID that is short enough to say. */
+export const shortId = (id: string) => id.slice(0, 8)
+
+/** What an alert says. The picture carries it; without one, it is the message's title. */
+export function headline({ event, model, id }: Pick<Alert, 'event' | 'model' | 'id'>): string {
+  const name = parseModel(model)?.name ?? model
+
+  return event === 'standard' ? `${name} has been de-routed` : `${name} is routing to ${shortId(id)}`
+}
+
+// The pictures are drawn ahead (art/draw.ts), for these models. The relay stamps the
+// ID and the time into them.
+const DRAWN_CLASSES = ['opus', 'sonnet', 'haiku', 'fable']
+const DRAWN_VERSIONS = [4, 5, 6, 7].flatMap(major => [
+  `${major}`,
+  ...Array.from({ length: 10 }, (_, minor) => `${major}-${minor}`),
+])
+
+export function drawnModels(): string[] {
+  return DRAWN_CLASSES.flatMap(family => DRAWN_VERSIONS.map(version => `claude-${family}-${version}`))
+}
+
+/** Where the relay serves the picture of an alert from `at`; null where there is none. */
+export function imagePath({ event, model, id }: Pick<Alert, 'event' | 'model' | 'id'>, at: number): string | null {
+  const [, family = '', version = ''] = /^claude-([a-z]+)-(\d+(?:-\d)?)(?:-\d{8})?$/.exec(model) ?? []
+
+  if (!DRAWN_CLASSES.includes(family) || !DRAWN_VERSIONS.includes(version)) {
+    return null
+  }
+
+  const minute = String(Math.floor(at / 60_000)).padStart(8, '0')
+
+  if (event === 'standard') {
+    return `standard/${family}-${version}/${minute}.png`
+  }
+
+  return /^[0-9a-f]{8}/.test(id) ? `routed/${family}-${version}/${shortId(id)}/${minute}.png` : null
+}
+
+export type View = {
+  /** The role to ping, and the people the alert is about; both go above the embed. */
+  role?: string
+  users: string[]
+  /** Who it is about, in words, when nobody is mentioned. */
+  who?: string
+  at: number
+  images: string
+  /** Looks like the real thing, but the role is only shown, not notified. */
+  isTest?: boolean
+}
+
+export function message(alert: Alert, { role, users, who, at, images, isTest = false }: View) {
+  const { event, effort, standard } = alert
+  const picture = imagePath(alert, at)
+  const below = [
+    ...(isTest ? ['Test'] : []),
+    ...(who === undefined ? [] : [who]),
+    ...(event === 'routed' ? [`Effort ${effort} at xhigh, normally ${standard}`] : []),
+    INVITE,
+  ]
+  const card: Embed = {
+    ...(picture === null ? { title: headline(alert) } : { image: { url: `${images}/${picture}` } }),
+    color: event === 'routed' ? EMERALD : ROSE,
+    // Discord draws the footer right below the picture.
+    footer: { text: below.join(' · ') },
+  }
+  // Only a mention in the message's own text pings, and only for the IDs allowed here.
+  const content = [...(role === undefined ? [] : [`<@&${role}>`]), ...users.map(id => `<@${id}>`)].join(' ')
+
+  return {
+    ...(content !== '' && { content }),
+    allowed_mentions: { parse: [], roles: role === undefined || isTest ? [] : [role], users },
+    embeds: [card],
+  }
+}

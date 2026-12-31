@@ -1,0 +1,57 @@
+# <img src="relay/art/avatar-round.svg" width="48" height="48" align="center" alt=""> routing-status
+
+A Claude Code mod that shows when Anthropic routes you to a different model variant, and mentions you on Discord when it happens.
+
+![Opus 5.5 is routing to faeb107f](relay/art/example.png)
+
+## A routing ID is not proof
+
+Claude Code sometimes gets a routing ID for your model. Many of these IDs still lead to the standard model: 5 of the first 10 we saw did.
+
+So the mod runs an **effort test**. It asks the model for its reasoning effort number at `xhigh`, with the routing ID and without it:
+
+| With the ID | Without it | Result |
+| --- | --- | --- |
+| 25 | 40 | **Routed.** A different variant is answering. |
+| 40 | 40 | **Not routed.** No alert. |
+
+The same answer has to come back twice. The test runs only while you have a routing ID, again every 6 hours, and usually takes four tiny requests (about 500 tokens in all).
+
+## Install
+
+1. Join the **Dev Mode** Discord server, where the alerts are posted: [discord.gg/devmode](https://discord.gg/devmode)
+2. In Claude Code, install the mod:
+
+   ```
+   /plugin install routing-status --marketplace Legit4K/routing-status
+   ```
+
+3. Run `/routing setup` and sign in with Discord. You will be mentioned whenever you are routed or de-routed.
+
+You can skip step 3. Your status line says `routed to Opus Next` or `not routed to Opus Next` either way.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `/routing` | Shows your current routing and the last test |
+| `/routing setup` | Connects your Discord |
+| `/routing disconnect` | Undoes that and deletes your Discord ID from our relay |
+
+## What is sent to us
+
+**The mod reports routings to a channel in Dev Mode, and this cannot be turned off.** A report holds the model, the routing ID and the two effort numbers. It never holds your prompts, your code or your Claude account.
+
+- **Signed in with Discord:** the channel mentions you by name, each time you are routed or de-routed. We keep your Discord ID until you disconnect, and nothing else of your account.
+- **Not signed in:** you appear as "Public user". The mod tells you this on first run and sends nothing for the next 10 minutes.
+
+Our relay runs on Cloudflare, which sees your IP address as any website would; we don't store it. If you don't want any of this, uninstall the mod.
+
+## Good to know
+
+- Only the selected model is checked, once a minute, while Claude Code is open.
+- This is an unofficial project and not affiliated with Anthropic.
+
+## License
+
+Free to use, also at work. You may read the code, but not change it or pass on copies, so this is not open source. The terms are in [LICENSE](LICENSE): PolyForm Strict 1.0.0 with an extra permission for commercial use.

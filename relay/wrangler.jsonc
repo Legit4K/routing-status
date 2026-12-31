@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "routing-status",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  "durable_objects": { "bindings": [{ "name": "CHANNEL", "class_name": "Channel" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Channel"] }],
+  "ratelimits": [
+    { "name": "LIMIT", "namespace_id": "7301", "simple": { "limit": 10, "period": 60 } },
+    // Setup asks every few seconds whether the person is done signing in.
+    { "name": "OFTEN", "namespace_id": "7302", "simple": { "limit": 60, "period": 60 } }
+  ],
+  "vars": {
+    // The Discord role mentioned when the owner is routed, once per class in 7 days.
+    "ROLE_ID": "1366871093997998081",
+    // What everyone else gets: "mention" (posts that ping them), "post" (no ping) or "off".
+    "PUBLIC_MODE": "mention",
+    // Posts a day about people who are not signed in, and about one person who is.
+    "DAILY_CAP": "8",
+    "USER_CAP": "12",
+    // The Discord application behind "Sign in with Discord".
+    "DISCORD_CLIENT_ID": "1588315079428939962"
+  }
+  // Secrets, set with `wrangler secret put`: DISCORD_WEBHOOK, DISCORD_CLIENT_SECRET, OWNER_KEY
+}
