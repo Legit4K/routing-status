@@ -212,11 +212,11 @@ function engine(
 
         const asks = new URLSearchParams(query)
 
-        if (asks.has('watch') !== (rest.env?.['CLAUDE_CODE_REMOTE'] === undefined)) {
+        if (asks.has('watch') === asks.has('place') || asks.has('watch') !== (rest.env?.['CLAUDE_CODE_REMOTE'] === undefined)) {
           throw new Error('only a computer has a part in who does the checks')
         }
 
-        if (query !== '' && query !== 'watch=auto') {
+        if (query !== 'place=web' && query !== 'watch=auto') {
           w.chosen.push(query)
         }
 
@@ -238,6 +238,12 @@ function engine(
 
     if (e.url === `${RELAY}/v1/state`) {
       return w.before === null ? { deny: 'unreachable' } : reply(200, JSON.stringify({ routed: w.before }))
+    }
+
+    if (e.url === `${RELAY}/v1/stats`) {
+      return headers['authorization'] === 'Bearer k'
+        ? reply(w.relay.status, JSON.stringify({ people: 1_042, computers: 1_200, webKeys: 1, lately: 37 }))
+        : reply(401, '{}')
     }
 
     if (e.url.startsWith(RELAY)) {
@@ -1364,6 +1370,36 @@ test('/routing watch on the web sends the person to their computer', async ($, o
   expect(w.chosen).toEqual([])
 })
 
+test('/routing stats tells the owner how many people there are, and nobody else', async ($, on) => {
+  const w = world()
+  const clock = engine(on, OPUS, live(), { ...HOME, store: { ...HOME.store }, w, key: 'k' })
+  await $.session.start(START)
+  await clock.settle()
+  expect(await run($, 'stats')).toBe(
+    '\n\nPeople signed in: 1042\nComputers: 1200 · Web keys: 1\nHeard from in the last 24 hours: 37 people',
+  )
+  expect(await run($, '')).toContain('/routing stats')
+  w.relay = { status: 503, body: {} }
+  expect(await run($, 'stats')).toContain('could not be reached')
+})
+
+test('/routing stats with a wrong key says so, and without one is not for that person', async ($, on) => {
+  const w = world()
+  const clock = engine(on, OPUS, live(), { ...HOME, store: { ...HOME.store }, w, key: 'old' })
+  await $.session.start(START)
+  await clock.settle()
+  expect(await run($, 'stats')).toContain('owner key')
+})
+
+test('/routing stats is not offered to anyone else', async ($, on) => {
+  const w = world()
+  const clock = engine(on, OPUS, live(), { ...HOME, store: { ...HOME.store }, w })
+  await $.session.start(START)
+  await clock.settle()
+  expect(await run($, 'stats')).toContain('Only the owner')
+  expect(await run($, '')).not.toContain('/routing stats')
+})
+
 // ---- profiles: one Discord, several Claude accounts
 
 test('/routing profile names the Claude account of this computer, and of its web key', async ($, on) => {
@@ -1412,7 +1448,7 @@ test('on the web the name belongs to the key: a new session hears it, and can ch
   await clock.settle()
   expect(await run($, '')).toContain('Discord: connected as @ann (alt).')
   expect(await run($, 'profile main')).toContain('This Claude account is now "main"')
-  expect(w.chosen).toEqual(['profile=main'])
+  expect(w.chosen).toEqual(['place=web&profile=main'])
 })
 
 test('signed out: the name goes with the sign-in', async ($, on) => {

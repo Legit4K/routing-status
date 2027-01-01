@@ -240,6 +240,11 @@ export async function chooseWatch(
   return true
 }
 
+/** What this place says about itself: a web session looks after itself, and has no part in who does the checks. */
+async function placeOf($: EngineInterface): Promise<string> {
+  return (await isWeb($)) ? 'place=web' : 'watch=auto'
+}
+
 /** What a profile may be called: it is shown in the alerts. */
 export const PROFILE = /^[a-z0-9_-]{1,6}$/
 
@@ -248,7 +253,7 @@ export const PROFILE = /^[a-z0-9_-]{1,6}$/
  * told. The web key made here is for the same account, and gets the same name.
  */
 export async function chooseProfile($: EngineInterface, { token }: Connection, name: string): Promise<boolean> {
-  const path = `/v1/connect?${(await isWeb($)) ? '' : 'watch=auto&'}profile=${name}`
+  const path = `/v1/connect?${await placeOf($)}&profile=${name}`
   const reply = await ask($, 'PUT', path, { 'x-connection': token })
 
   if (reply?.status !== 200 || (reply.body.profile ?? '') !== name) {
@@ -284,9 +289,7 @@ export async function checkIn($: EngineInterface): Promise<void> {
     return
   }
 
-  // A web session looks after itself and has no part in the choice.
-  const path = `/v1/connect${(await isWeb($)) ? '' : '?watch=auto'}`
-  const reply = await ask($, 'PUT', path, { 'x-connection': me.token })
+  const reply = await ask($, 'PUT', `/v1/connect?${await placeOf($)}`, { 'x-connection': me.token })
 
   if (reply?.status === 401) {
     await loseConnection($)

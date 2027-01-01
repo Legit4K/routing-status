@@ -163,7 +163,8 @@ async function connect(request: Request, env: Env, url: URL): Promise<Response> 
       return answer(400, { error: 'not a profile name' })
     }
 
-    const place = await channel.checkIn(connection, url.searchParams.get('watch'), profile)
+    const isWeb = url.searchParams.get('place') === 'web'
+    const place = await channel.checkIn(connection, url.searchParams.get('watch'), profile, isWeb)
 
     return place === null ? answer(401, { error: 'not connected' }) : answer(200, { ...place })
   }
@@ -214,6 +215,21 @@ async function state(request: Request, env: Env): Promise<Response> {
   return someone === null
     ? answer(401, { error: 'not connected' })
     : answer(200, { routed: { ...(await channelOf(env).memoryOf(someone)) } })
+}
+
+/** How many people are signed in, for the owner alone. */
+async function stats(request: Request, env: Env): Promise<Response> {
+  if (request.method !== 'GET') {
+    return answer(405, { error: 'GET only' })
+  }
+
+  if (!(await isWithin(env.OFTEN, request))) {
+    return tooMany()
+  }
+
+  return (await isOwnerKey(request.headers.get('authorization') ?? '', env.OWNER_KEY))
+    ? answer(200, { ...(await channelOf(env).stats()) })
+    : answer(401, { error: 'wrong key' })
 }
 
 /** The person's side: a page with the code, then Discord, then back here. */
@@ -285,6 +301,10 @@ export default {
 
     if (pathname === '/v1/state') {
       return state(request, env)
+    }
+
+    if (pathname === '/v1/stats') {
+      return stats(request, env)
     }
 
     if (pathname === '/v1/connect') {

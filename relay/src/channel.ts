@@ -5,6 +5,8 @@ import type { Ledger, Options, Recent, Report } from './ledger.ts'
 import type { Person } from './discord.ts'
 import { message } from './message.ts'
 import type { View } from './message.ts'
+import { statsOf } from './stats.ts'
+import type { Stats } from './stats.ts'
 
 export type ChannelEnv = {
   DISCORD_WEBHOOK: string
@@ -166,14 +168,22 @@ export class Channel extends DurableObject<ChannelEnv> {
    * (`here`) or want each to do its own (`all`). `choice` is null for the web, and for
    * mods from before 2.4. `name`: the profile to use here from now on, '' for none; each
    * profile has its own computer for the checks, since it is another Claude account.
+   * `isWeb`: it says that it is a web session, whose sign-in is a web key from then on.
    */
-  async checkIn(token: string, choice: string | null, name: string | null): Promise<{ watch?: Watch; profile?: string } | null> {
+  async checkIn(
+    token: string,
+    choice: string | null,
+    name: string | null,
+    isWeb: boolean,
+  ): Promise<{ watch?: Watch; profile?: string } | null> {
     return this.inTurn(async () => {
-      const connection = await this.ctx.storage.get<Connection>(`user:${token}`)
+      const known = await this.ctx.storage.get<Connection>(`user:${token}`)
 
-      if (connection === undefined) {
+      if (known === undefined) {
         return null
       }
+
+      const connection: Connection = { ...known, ...(isWeb && { isWeb }) }
 
       const now = Date.now()
       const { profile: old, ...rest } = connection
@@ -203,6 +213,10 @@ export class Channel extends DurableObject<ChannelEnv> {
 
       return { ...mine, watch: now - there!.at >= (Number(this.env.AWAY_MS) || AWAY_MS) ? 'away' : 'elsewhere' }
     })
+  }
+
+  async stats(): Promise<Stats> {
+    return statsOf((await this.ctx.storage.list<Connection>({ prefix: 'user:' })).values(), Date.now())
   }
 
   private async chosenBy(user: string): Promise<Chosen> {

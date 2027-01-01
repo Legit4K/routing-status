@@ -30,7 +30,7 @@ With `?profile=main` a place says which of a person's Claude accounts it uses. R
    ```
 
 3. Put the same owner key in `~/.claude/routing-status/owner-key` on your own machine, and the worker's address in `RELAY` in `hooks/relay.ts`. `ROUTING_STATUS_RELAY` overrides that address for a local test.
-4. Run `/routing setup` yourself, then `/routing test` for a test alert. It looks like a real one and pings you, but not the role.
+4. Run `/routing setup` yourself, then `/routing test` for a test alert. It looks like a real one and pings you, but not the role. `/routing stats` tells you how many people are signed in (`GET /v1/stats`, with the owner key): numbers only.
 
 A sign-in is deleted when its computer disconnects or removes the mod, and when it hasn't checked in for 30 days. Messages in Discord are never deleted.
 

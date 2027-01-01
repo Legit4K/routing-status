@@ -5,7 +5,7 @@ import type { EngineInterface } from 'claude-code'
 import { inOrder, parseModel } from './alert'
 import { report } from './deliver'
 import { ask } from './effort'
-import { chooseProfile, chooseWatch, connection, isWeb, ownerKey, PROFILE, profileOf, relayUrl, routedBefore, watchOf } from './relay'
+import { ask as askRelay, chooseProfile, chooseWatch, connection, isWeb, ownerKey, PROFILE, profileOf, relayUrl, routedBefore, watchOf } from './relay'
 import type { Watch } from './relay'
 import { hasSeenWeb, watchedModels } from './server'
 import { openSetup, openWebKey, undoSetup } from './setup'
@@ -17,7 +17,8 @@ const USAGE = `/routing setup: connect your Discord to get alerts
 /routing watch: see or choose which of your computers runs the checks
 /routing profile: name this Claude account, if you use more than one
 /routing disconnect: undo it`
-const OWNER_USAGE = '/routing test: send a test alert, which pings only you'
+const OWNER_USAGE = `/routing test: send a test alert, which pings only you
+/routing stats: see how many people are signed in`
 
 async function usage($: EngineInterface): Promise<string> {
   return (await ownerKey($)) === undefined ? USAGE : `${USAGE}\n${OWNER_USAGE}`
@@ -165,6 +166,29 @@ async function normalEffort($: EngineInterface, model: string): Promise<number |
   return tested !== undefined && tested.verdict !== 'unclear' ? tested.standard : ask($, model)
 }
 
+/** How many people are signed in, for the owner alone. */
+async function stats($: EngineInterface): Promise<string> {
+  const key = await ownerKey($)
+
+  if ((await relayUrl($)) === '' || key === undefined) {
+    return 'Only the owner of the relay can see that.'
+  }
+
+  const reply = await askRelay($, 'GET', '/v1/stats', { authorization: `Bearer ${key}` })
+
+  if (reply?.status === 401) {
+    return 'The relay does not know this owner key.'
+  }
+
+  if (reply?.status !== 200) {
+    return 'The relay could not be reached. Try /routing stats again in a moment.'
+  }
+
+  const { people, computers, webKeys, lately } = reply.body
+
+  return `People signed in: ${people}\nComputers: ${computers} · Web keys: ${webKeys}\nHeard from in the last 24 hours: ${lately} ${lately === 1 ? 'person' : 'people'}`
+}
+
 /** A made-up alert to the channel, for the owner alone. */
 async function test($: EngineInterface, model: string): Promise<string> {
   if ((await relayUrl($)) === '' || (await ownerKey($)) === undefined) {
@@ -221,6 +245,8 @@ async function answer($: EngineInterface, args: string, model: string): Promise<
       return undoSetup($, 'here')
     case 'disconnect all':
       return undoSetup($, 'all')
+    case 'stats':
+      return stats($)
     case 'test':
     case 'alerts test':
       return test($, model)

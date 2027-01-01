@@ -67,6 +67,21 @@ const BEN = '222222222222222222'
 const CAT = '333333333333333333'
 const OWNER = '999999999999999999'
 
+// First, while nobody else is signed in.
+test('the owner can ask how many there are, and nobody else can', async () => {
+  assert.deepEqual((await stats(KEY)).body, { people: 0, computers: 0, webKeys: 0, lately: 0 })
+  const [one, two, there] = [await connect(ANN, 'ann'), await connect(ANN, 'ann'), await connect(BEN, 'ben')]
+  await webKey(one)
+  // Signed in from a web session: known as one once it says so.
+  assert.deepEqual((await call(w, 'PUT', '/v1/connect?place=web', { ...from(), 'x-connection': there })).body, {})
+  assert.deepEqual((await stats(KEY)).body, { people: 2, computers: 2, webKeys: 2, lately: 2 })
+  assert.equal(await watch(there, 'here'), undefined) // and it is none for the checks
+  assert.deepEqual([(await stats()).status, (await stats('wrong')).status, (await stats(KEY, 'POST')).status], [401, 401, 405])
+  for (const token of [two, there]) await leave(token, true)
+  assert.deepEqual((await stats(KEY)).body, { people: 0, computers: 0, webKeys: 0, lately: 0 })
+  w.revoked.length = 0
+})
+
 test('signing in: the terminal waits, the browser goes through Discord, both learn the name', async () => {
   const link = await open()
   assert.match(link.url, /\/connect\/[a-z2-7]{10}$/)
@@ -154,6 +169,9 @@ test('the owner: the role first, then them; when de-routed only them', async () 
   assert.equal(said()[3], `<@&${ROLE}> <@${OWNER}>`)
   assert.deepEqual(w.posts[3].allowed_mentions, { parse: [], roles: [], users: [OWNER] })
 })
+
+const stats = async (key?: string, method = 'GET') =>
+  call(w, method, '/v1/stats', { ...from(), ...(key !== undefined && { authorization: `Bearer ${key}` }) })
 
 const memory = async (token: string) => (await call(w, 'GET', '/v1/state', { ...from(), 'x-connection': token })).body
 
