@@ -5,6 +5,8 @@ import type { Alert } from '../../hooks/alert.ts'
 
 const EMERALD = 0x10b981
 const ROSE = 0xf43f5e
+/** The server's own animated emoji, after the mentions. */
+const EYES = '<a:EYES:1552856444821311578>'
 
 export type Embed = {
   title?: string
@@ -82,7 +84,8 @@ export function message(alert: Alert, { role, users, who, at, images, isWeb = fa
     ...(below.length > 0 && { footer: { text: below.join(' · ') } }),
   }
   // Only a mention in the message's own text pings, and only for the IDs allowed here.
-  const content = [...(role === undefined ? [] : [`<@&${role}>`]), ...users.map(id => `<@${id}>`)].join(' ')
+  const mentions = [...(role === undefined ? [] : [`<@&${role}>`]), ...users.map(id => `<@${id}>`)]
+  const content = mentions.length === 0 ? '' : [...mentions, EYES].join(' ')
 
   return {
     ...(content !== '' && { content }),

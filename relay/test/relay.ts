@@ -10,6 +10,7 @@ import { join } from 'node:path'
 
 export const KEY = 'test-owner-key-0123456789'
 export const ROLE = '1366871093997998081'
+export const EYES = '<a:EYES:1552856444821311578>'
 export const REPORT = { event: 'routed', model: 'claude-opus-5-5', id: 'aaaaaaaaaaaaaaaa', effort: 25, standard: 40 }
 
 export type World = {

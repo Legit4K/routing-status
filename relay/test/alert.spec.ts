@@ -4,6 +4,7 @@ import { test } from 'node:test'
 
 import { parseModel, routingId } from '../../hooks/alert.ts'
 import { drawnModels, headline, imagePath, message } from '../src/message.ts'
+import { EYES } from './relay.ts'
 
 test('a model id gives its class and a display name', () => {
   assert.deepEqual(parseModel('claude-opus-5-6'), { family: 'opus', name: 'Opus 5.6' })
@@ -26,7 +27,7 @@ const VIEW = { users: [] as string[], at: AT, images: 'https://r.example' }
 
 test('the owner routed: the role first, then them, both above the embed', () => {
   assert.deepEqual(message({ event: 'routed', ...FACTS }, { ...VIEW, role: '99', users: ['1'] }), {
-    content: '<@&99> <@1>',
+    content: `<@&99> <@1> ${EYES}`,
     allowed_mentions: { parse: [], roles: ['99'], users: ['1'] },
     embeds: [
       {
@@ -49,7 +50,7 @@ test('a test looks like the real thing, says so below, and lets only the owner b
 
 test('de-routed: the people it is about, in rose', () => {
   const m = message({ event: 'standard', ...FACTS }, { ...VIEW, users: ['1', '2'] })
-  assert.equal(m.content, '<@1> <@2>')
+  assert.equal(m.content, `<@1> <@2> ${EYES}`)
   assert.deepEqual(m.allowed_mentions, { parse: [], roles: [], users: ['1', '2'] })
   assert.equal(m.embeds[0]!.color, 0xf43f5e)
   assert.equal('footer' in m.embeds[0]!, false) // the picture and the mention say it all

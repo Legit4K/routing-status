@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 
-import { call, KEY, REPORT, ROLE, start } from './relay.ts'
+import { call, EYES, KEY, REPORT, ROLE, start } from './relay.ts'
 import type { World } from './relay.ts'
 
 const GATHER = 1500
@@ -52,6 +52,13 @@ const report = (token: string | undefined, over: object = {}, key?: string) =>
     ...(key !== undefined && { authorization: `Bearer ${key}` }),
   }, { ...REPORT, ...over })
 const wait = (ms: number) => new Promise(done => setTimeout(done, ms))
+
+/** The text above each message, which always ends with the emoji. */
+const said = () =>
+  w.posts.map(p => {
+    assert.ok(p.content.endsWith(` ${EYES}`), p.content)
+    return p.content.slice(0, -EYES.length - 1)
+  })
 
 const ANN = '111111111111111111'
 const BEN = '222222222222222222'
@@ -106,14 +113,14 @@ test('people with the same news: the first is told at once, the others share the
   const [ann, ben, cat] = [await connect(ANN, 'ann'), await connect(BEN, 'ben'), await connect(CAT, 'cat')]
   w.posts.length = 0
   for (const token of [ann, ben, cat]) assert.equal((await report(token)).body.posted, true)
-  assert.deepEqual(w.posts.map(p => p.content), [`<@${ANN}>`])
+  assert.deepEqual(said(), [`<@${ANN}>`])
   assert.deepEqual(w.posts[0].allowed_mentions, { parse: [], roles: [], users: [ANN] })
   await wait(GATHER + 700)
-  assert.deepEqual(w.posts.map(p => p.content), [`<@${ANN}>`, `<@${BEN}> <@${CAT}>`])
+  assert.deepEqual(said(), [`<@${ANN}>`, `<@${BEN}> <@${CAT}>`])
 
   // De-routed is other news, and is told at once again.
   assert.equal((await report(ann, { event: 'standard' })).body.posted, true)
-  assert.equal(w.posts.at(-1).content, `<@${ANN}>`)
+  assert.equal(said().at(-1), `<@${ANN}>`)
   assert.equal('footer' in w.posts.at(-1).embeds[0], false)
 })
 
@@ -128,7 +135,7 @@ test('Discord down while people are gathered: they are told when it is back', as
   assert.equal(w.posts.length, 1)
   w.answer = 200
   await wait(GATHER + 700)
-  assert.deepEqual(w.posts.map(p => p.content), [`<@${ANN}>`, `<@${BEN}>`])
+  assert.deepEqual(said(), [`<@${ANN}>`, `<@${BEN}>`])
 })
 
 test('the owner: the role first, then them; when de-routed only them', async () => {
@@ -136,13 +143,13 @@ test('the owner: the role first, then them; when de-routed only them', async () 
   w.posts.length = 0
   await report(token, {}, KEY)
   await report(token, { event: 'standard' }, KEY)
-  assert.deepEqual(w.posts.map(p => p.content), [`<@&${ROLE}> <@${OWNER}>`, `<@${OWNER}>`])
+  assert.deepEqual(said(), [`<@&${ROLE}> <@${OWNER}>`, `<@${OWNER}>`])
   assert.deepEqual(w.posts[0].allowed_mentions, { parse: [], roles: [ROLE], users: [OWNER] })
 
   // A test, twice in a row: like the routed one, but the role is not notified.
   for (let i = 0; i < 2; i++) assert.equal((await report(token, { event: 'test' }, KEY)).body.posted, true)
   assert.equal(w.posts.length, 4)
-  assert.equal(w.posts[3].content, `<@&${ROLE}> <@${OWNER}>`)
+  assert.equal(said()[3], `<@&${ROLE}> <@${OWNER}>`)
   assert.deepEqual(w.posts[3].allowed_mentions, { parse: [], roles: [], users: [OWNER] })
 })
 
@@ -167,12 +174,12 @@ test('the owner is known by their Discord where the key is not, once the two cam
   await report(await connect(OWNER, 'legit'), { event: 'standard' }, KEY)
   w.posts.length = 0
   assert.equal((await report(other, there)).body.reason, 'owner')
-  assert.equal(w.posts[0].content, `<@${OWNER}>`) // the role was pinged a moment ago, for another class
+  assert.equal(said()[0], `<@${OWNER}>`) // the role was pinged a moment ago, for another class
   assert.deepEqual((await memory(other)).routed['claude-fable-5-2'], { id: 'cdcdcdcdcdcdcdcd', effort: 25, standard: 40 })
   // Someone else with the same news stays someone else.
   const cat = await connect(CAT, 'cat')
   assert.equal((await report(cat, { ...there, id: 'efefefefefefefef' })).body.reason, 'signed-in')
-  assert.equal(w.posts.at(-1).content, `<@${CAT}>`)
+  assert.equal(said().at(-1), `<@${CAT}>`)
 })
 
 const webKey = async (token: string) => call(w, 'POST', '/v1/connect/web', { ...from(), 'x-connection': token })
@@ -186,7 +193,7 @@ test('a key for the web: the same person, without another sign-in, and a life of
   assert.match(body.token, /^[0-9a-f]{64}$/)
   assert.notEqual(body.token, here)
   await report(body.token, { surface: 'web', id: 'acacacacacacacac' })
-  assert.equal(w.posts.at(-1).content, `<@${CAT}>`)
+  assert.equal(said().at(-1), `<@${CAT}>`)
   await leave(here)
   assert.deepEqual([await checksIn(here), await checksIn(body.token)], [false, true])
   // A key cannot be had without a sign-in.

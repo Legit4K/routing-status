@@ -6,7 +6,7 @@ import { crc32, inflateSync } from 'node:zlib'
 import { HEIGHT, pictureSvg, render, TIME_ZONE, WIDTH } from '../art/pictures.ts'
 import { timeText } from '../src/stamp.ts'
 import type { Sheet } from '../src/stamp.ts'
-import { call, KEY, REPORT, ROLE, start } from './relay.ts'
+import { call, EYES, KEY, REPORT, ROLE, start } from './relay.ts'
 import type { World } from './relay.ts'
 
 /** What a PNG holds, with every checksum in it verified. */
@@ -55,7 +55,7 @@ test('Discord down: the report fails, and the retry still posts', async () => {
 test('the same variant: skipped for the public, posted for the owner with the role', async () => {
   assert.deepEqual((await send(REPORT)).body, { posted: false, reason: 'recent-variant' })
   assert.equal((await send(REPORT, KEY)).body.posted, true)
-  assert.equal(w.posts.at(-1).content, `<@&${ROLE}>`)
+  assert.equal(w.posts.at(-1).content, `<@&${ROLE}> ${EYES}`)
   assert.match(w.posts.at(-1).embeds[0].footer.text, /^Owner · Effort /)
 })
 
