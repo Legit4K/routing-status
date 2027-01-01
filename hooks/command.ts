@@ -7,14 +7,14 @@ import { report } from './deliver'
 import { ask } from './effort'
 import { chooseWatch, connection, isWeb, ownerKey, relayUrl, routedBefore, watchOf } from './relay'
 import type { Watch } from './relay'
-import { watchedModels } from './server'
+import { hasSeenWeb, watchedModels } from './server'
 import { openSetup, openWebKey, undoSetup } from './setup'
 import { trackOf } from './track'
 import { farOf } from './web'
 
 const USAGE = `/routing setup: connect your Discord, to be mentioned in alerts
 /routing web: use that sign-in in Claude Code on the web
-/routing watch: see or choose which of your computers does the checks
+/routing watch: see or choose which of your computers runs the checks
 /routing disconnect: undo it`
 const OWNER_USAGE = '/routing test: send a test alert, which pings only you'
 
@@ -41,10 +41,10 @@ async function lineFor($: EngineInterface, model: string): Promise<string> {
 }
 
 const WATCH = {
-  here: 'This computer does the checks for all of yours, and for the web.',
-  elsewhere: 'Another computer does the checks. This one only looks at the model in use here.',
-  away: 'The computer that does the checks has been silent for two hours, so this one does them too.',
-  all: 'Each of your computers does its own checks.',
+  here: 'This computer runs the checks for both Claude Code Web and CLI.',
+  elsewhere: 'Another computer runs the checks. This one only checks the model in use here.',
+  away: 'The computer that runs the checks has been silent for two hours, so this one runs them too.',
+  all: 'Each of your computers runs its own checks.',
 }
 
 /** What is known from here about the web, for someone who is signed in. */
@@ -66,7 +66,11 @@ async function webLines($: EngineInterface, role: Watch | undefined): Promise<st
   )
 
   const known = lines.flat()
-  const none = routed === null ? 'Not known, the relay could not be reached.' : 'No routing known.'
+  const none =
+    routed === null
+      ? 'Not known, the relay could not be reached.'
+      : // Seen from here, or only not heard of.
+        role !== 'elsewhere' && (await hasSeenWeb($)) ? 'All models: standard.' : 'No routing reported.'
 
   return ['', 'Claude Code Web', ...(known.length > 0 ? known : [none])]
 }
@@ -83,7 +87,7 @@ async function watch($: EngineInterface, choice?: 'here' | 'all'): Promise<strin
   }
 
   if (choice === undefined) {
-    return `${WATCH[(await watchOf($)) ?? 'all']}\n\n/routing watch here: let only this computer do the checks\n/routing watch all: let each computer do its own`
+    return `${WATCH[(await watchOf($)) ?? 'all']}\n\n/routing watch here: let only this computer run the checks\n/routing watch all: let each computer run its own`
   }
 
   if (!(await chooseWatch($, me, choice))) {

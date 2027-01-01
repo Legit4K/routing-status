@@ -9,6 +9,8 @@ import { connection, isWeb, watchOf } from './relay'
 const API = 'https://api.anthropic.com/api'
 /** One session looks at the other classes and the web for all; the next one may after this long. */
 const TURN_MS = 55_000
+/** How long what was seen of the web can be said to hold: a few rounds of checks. */
+const SEEN_MS = 600_000
 /** How long the list of current models is good for. */
 const LIST_MS = 3_600_000
 
@@ -82,12 +84,26 @@ async function freshModels($: EngineInterface, now: number): Promise<string[]> {
 
 type Tokens = Record<string, string>
 
+/** One after another: of the handles for the login, only the last four are good, and a request without one is lost. */
 async function tokensOf($: EngineInterface, models: readonly string[], ofWeb: boolean): Promise<Tokens> {
-  const found = await Promise.all(
-    models.map(async model => [model, await liveToken($, model, { ofWeb }).catch(() => null)] as const),
-  )
+  const found: Tokens = {}
 
-  return Object.fromEntries(found.filter((entry): entry is [string, string] => entry[1] !== null))
+  for (const model of models) {
+    const token = await liveToken($, model, { ofWeb }).catch(() => null)
+
+    if (token !== null) {
+      found[model] = token
+    }
+  }
+
+  return found
+}
+
+/** Whether the web's answer for every watched model was seen from here in the last minutes. */
+export async function hasSeenWeb($: EngineInterface): Promise<boolean> {
+  const at = await $.store.get('webSeen')
+
+  return typeof at === 'number' && (await $.clock.now()) - at < SEEN_MS
 }
 
 /**
@@ -115,10 +131,12 @@ export async function lookAround($: EngineInterface, selected: string): Promise<
 
   const models = await freshModels($, now)
   const isForWeb = !(await isWeb($)) && (await connection($)) !== undefined
-  const [others, web] = await Promise.all([
-    tokensOf($, models.filter(model => model !== selected), false),
-    isForWeb ? tokensOf($, models, true) : {},
-  ])
+  const others = await tokensOf($, models.filter(model => model !== selected), false)
+  const web = isForWeb ? await tokensOf($, models, true) : {}
+
+  if (models.length > 0 && Object.keys(web).length === models.length) {
+    await $.store.set('webSeen', now)
+  }
 
   return { others, web }
 }
