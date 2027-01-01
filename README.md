@@ -30,7 +30,19 @@ The same answer has to come back twice. The test runs only for a model that has 
 
 You can skip step 3. Your status line says `routed to Opus Next` or `not routed to Opus Next` either way.
 
-**Updates:** Claude Code doesn't update mods like this one by itself. To turn that on, open `/plugin`, go to Marketplaces, choose `routing-status-mod` and enable auto-update.
+### Keep it up to date
+
+Claude Code doesn't update mods like this one by itself. To turn that on, once:
+
+1. Type `/plugin` and go to the **Marketplaces** tab with the → key.
+2. Choose `routing-status-mod`, then **Turn on auto-update**.
+
+To update by hand instead, run these in a terminal and restart Claude Code:
+
+```
+claude plugin marketplace update routing-status-mod
+claude plugin update routing-status@routing-status-mod
+```
 
 ## Commands
 
