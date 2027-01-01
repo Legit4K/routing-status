@@ -39,7 +39,7 @@ Type the commands in full, since the web doesn't suggest them. Without the sign-
 If you use an API key or don't want the mod on claude.ai, install it in Claude Code instead:
 
 ```
-/plugin install routing-status --marketplace https://routing-status.voxelbench.workers.dev/marketplace.json
+/plugin install routing-status --marketplace Legit4K/routing-status
 ```
 
 It doesn't update itself then. To turn that on, once, type `/plugin`, go to the **Marketplaces** tab with the → key, choose `legit-mods` and **Turn on auto-update**.
