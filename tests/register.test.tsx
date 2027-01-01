@@ -74,6 +74,8 @@ type Opts = {
   pins?: (string | undefined)[]
   /** The models that /model lists, and their routing IDs; absent: the list cannot be read. */
   models?: Record<string, string>
+  /** What a model answers to the effort question; '40' where not given. */
+  says?: Record<string, string>
   /** The session's model, changeable mid-test as /model would. */
   session?: { model: string }
 }
@@ -105,7 +107,7 @@ function engine(
   on('model.complete', (_, e) => {
     w.asked.push(e.model)
 
-    return { value: { isAnswered: true, text: '40', usage: {} } } as never
+    return { value: { isAnswered: true, text: rest.says?.[e.model] ?? '40', usage: {} } } as never
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('classic.PostModelSwitch', () => ({}))
@@ -551,6 +553,46 @@ test('a wrong owner key is not taken for a lost sign-in', async ($, on) => {
   expect(said).toContain('Discord: connected as @ann.')
   expect(said).toContain('Last alert: owner key refused.')
   expect(said).toContain('Alerts waiting to be sent: 1.')
+})
+
+test('/routing test says what is normal for the selected model: as last measured, or asked now', async ($, on) => {
+  const w = world()
+  const tested = { verdict: 'same', id: A, effort: 25, standard: 25, at: 0 }
+  const session = { model: 'claude-opus-5-6' }
+  const store = { 'model:claude-opus-5-6': { state: 'standard', queue: [], tested } }
+  const says = { 'claude-fable-5-2': 'reasoning_effort: 80' }
+  engine(on, session.model, live(), { w, key: 'k', relayUrl: RELAY, session, store, says })
+  await $.session.start(START)
+
+  await run($, 'test')
+  expect(w.asked).toEqual([])
+  session.model = 'claude-fable-5-2'
+  await run($, 'test')
+  expect(w.asked).toEqual(['claude-fable-5-2'])
+  expect(w.reports.map(r => [r.body.model, r.body.effort, r.body.standard])).toEqual([
+    ['claude-opus-5-6', 15, 25],
+    ['claude-fable-5-2', 48, 80],
+  ])
+})
+
+test('/routing test with a model that states no number uses the next one that does', async ($, on) => {
+  const w = world()
+  const says = { 'claude-haiku-5-5': "I don't have a number.", 'claude-opus-5-6': '25' }
+  const store = { models: { at: 0, models: ['claude-opus-5-6'] } }
+  engine(on, 'claude-haiku-5-5', live(), { w, key: 'k', relayUrl: RELAY, says, store })
+  await $.session.start(START)
+
+  expect(await run($, 'test')).toBe('Test alert: posted')
+  expect(w.reports.map(r => [r.body.model, r.body.standard])).toEqual([['claude-opus-5-6', 25]])
+})
+
+test('/routing test sends nothing when no number can be read', async ($, on) => {
+  const w = world()
+  engine(on, 'claude-haiku-5-5', live(), { w, key: 'k', relayUrl: RELAY, says: { 'claude-haiku-5-5': 'None.' } })
+  await $.session.start(START)
+
+  expect(await run($, 'test')).toContain('No model gave its effort number')
+  expect(w.reports).toEqual([])
 })
 
 // ---- the other classes

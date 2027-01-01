@@ -4,6 +4,7 @@ import type { EngineInterface } from 'claude-code'
 
 import { inOrder, parseModel } from './alert'
 import { report } from './deliver'
+import { ask } from './effort'
 import { connection, ownerKey, relayUrl } from './relay'
 import { watchedModels } from './server'
 import { openSetup, undoSetup } from './setup'
@@ -12,8 +13,6 @@ import { trackOf } from './track'
 const USAGE = `/routing setup: connect your Discord, to be mentioned in alerts
 /routing disconnect: undo that`
 const OWNER_USAGE = '/routing test: send a test alert, which pings only you'
-
-const SAMPLE = { event: 'test', id: '0000000000000000', effort: 25, standard: 40 } as const
 
 async function usage($: EngineInterface): Promise<string> {
   return (await ownerKey($)) === undefined ? USAGE : `${USAGE}\n${OWNER_USAGE}`
@@ -56,13 +55,32 @@ async function overview($: EngineInterface, selected: string): Promise<string> {
   return `${lines.join('\n')}\n\n${await usage($)}`
 }
 
+/** What a model normally states: as last measured, else asked now. */
+async function normalEffort($: EngineInterface, model: string): Promise<number | null> {
+  const { tested } = await trackOf($, model)
+
+  return tested !== undefined && tested.verdict !== 'unclear' ? tested.standard : ask($, model)
+}
+
 /** A made-up alert to the channel, for the owner alone. */
 async function test($: EngineInterface, model: string): Promise<string> {
   if ((await relayUrl($)) === '' || (await ownerKey($)) === undefined) {
     return `Only the owner of the channel can send a test.\n\n${USAGE}`
   }
 
-  return `Test alert: ${(await report($, { ...SAMPLE, model })).note}`
+  for (const candidate of new Set([model, ...(await watchedModels($))])) {
+    const standard = await normalEffort($, candidate)
+
+    if (standard !== null) {
+      // Made up but the normal number, which is the model's own. Routed ones have been lower so far.
+      const effort = Math.floor(standard * 0.6)
+      const { note } = await report($, { event: 'test', model: candidate, id: '0000000000000000', effort, standard })
+
+      return `Test alert: ${note}`
+    }
+  }
+
+  return 'No model gave its effort number, so no test alert was sent. Try again in a moment.'
 }
 
 export async function runCommand($: EngineInterface, args: string, model: string): Promise<string> {

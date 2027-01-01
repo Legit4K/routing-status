@@ -75,7 +75,8 @@ export function testHeaders(url: string, init: HttpInit | undefined): Record<str
   return test.arm === 'routed' ? { ...headers, [HEADER]: test.token } : headers
 }
 
-async function ask($: EngineInterface, model: string): Promise<number | null> {
+/** The number a model states for xhigh, or null when it gives none. */
+export async function ask($: EngineInterface, model: string): Promise<number | null> {
   const answer = await $.model.complete({
     model,
     prompt: PROMPT,

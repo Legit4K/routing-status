@@ -8,7 +8,7 @@ A Claude Code mod that shows when Anthropic routes you to a different model vari
 
 Claude Code sometimes gets a routing ID for your model. Many of these IDs still lead to the standard model: 5 of the first 10 we saw did.
 
-So the mod runs an **effort test**. It asks the model for its reasoning effort number at `xhigh`, with the routing ID and without it:
+So the mod runs an **effort test**. It asks the model for its reasoning effort number at `xhigh`, with the routing ID and without it. Each model has its own normal number. For Opus 5.5, it was 40:
 
 | With the ID | Without it | Result |
 | --- | --- | --- |
