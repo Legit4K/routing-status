@@ -10,6 +10,21 @@ const TIMEOUT_MS = 15_000
 /** Whose routings these are. The token is worth nothing but alerts about this person. */
 export type Connection = { token: string; name: string }
 
+/** Whether this is Claude Code on the web. Each session there starts on a new machine, without the stored values of others. */
+export async function isWeb($: EngineInterface): Promise<boolean> {
+  return (await $.env.get('CLAUDE_CODE_REMOTE')) === 'true'
+}
+
+/** The sign-in as one line for a web environment's settings, where it outlasts the sessions. */
+export const keyLine = ({ token, name }: Connection) => `ROUTING_STATUS_KEY=${name}:${token}`
+
+/** The sign-in from those settings; undefined for anything that is not one. */
+function fromKey(key: string | undefined): Connection | undefined {
+  const [, name, token] = /^([\w.]{2,32}):([0-9a-f]{64})$/.exec(key?.trim() ?? '') ?? []
+
+  return name === undefined || token === undefined ? undefined : { token, name }
+}
+
 export type Link = { url: string; code: string; token: string }
 
 export async function relayUrl($: EngineInterface): Promise<string> {
@@ -26,11 +41,25 @@ export async function ownerKey($: EngineInterface): Promise<string | undefined> 
 }
 
 export async function connection($: EngineInterface): Promise<Connection | undefined> {
-  return (await $.store.get('connection')) as Connection | undefined
+  const stored = (await $.store.get('connection')) as Connection | undefined
+
+  if (stored !== undefined) {
+    return stored
+  }
+
+  const given = fromKey(await $.env.get('ROUTING_STATUS_KEY'))
+
+  // One that was given up stays in the settings until the person takes it out.
+  return given === undefined || given.token === (await $.store.get('spentKey')) ? undefined : given
 }
 
 export async function forget($: EngineInterface): Promise<void> {
+  const me = await connection($)
   await $.store.delete('connection')
+
+  if (me !== undefined) {
+    await $.store.set('spentKey', me.token)
+  }
 }
 
 export type Reply = { status: number; body: Record<string, unknown> }
@@ -151,4 +180,23 @@ export async function sayGoodbye($: EngineInterface): Promise<void> {
   if (me !== undefined) {
     await disconnect($, me, GOODBYE_MS)
   }
+}
+
+type Routing = { id: string; effort: number; standard: number }
+
+/**
+ * Where the person's web sessions stood, as the relay knows it, for a new one to carry
+ * on from; null when it cannot say.
+ */
+export async function routedBefore($: EngineInterface): Promise<Record<string, Routing> | null> {
+  const me = await connection($)
+
+  if (me === undefined) {
+    return null
+  }
+
+  const reply = await ask($, 'GET', '/v1/state', { 'x-connection': me.token })
+  const routed = reply?.status === 200 ? reply.body.routed : undefined
+
+  return typeof routed === 'object' && routed !== null ? (routed as Record<string, Routing>) : null
 }

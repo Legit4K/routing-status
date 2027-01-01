@@ -158,6 +158,28 @@ async function connect(request: Request, env: Env, origin: string): Promise<Resp
   return request.method === 'GET' ? answer(200, { ...(await channel.stateOf(connection)) }) : answer(405, { error: 'not that' })
 }
 
+/** Where a person's web sessions stood, for a new one to carry on from. */
+async function state(request: Request, env: Env): Promise<Response> {
+  if (request.method !== 'GET') {
+    return answer(405, { error: 'GET only' })
+  }
+
+  if (!(await isWithin(env.OFTEN, request))) {
+    return tooMany()
+  }
+
+  const connection = await connectionOf(request)
+  const user = connection === null ? null : await channelOf(env).userOf(connection)
+
+  if (connection === null) {
+    return answer(400, { error: 'no connection' })
+  }
+
+  return user === null
+    ? answer(401, { error: 'not connected' })
+    : answer(200, { routed: { ...(await channelOf(env).memoryOf(user)) } })
+}
+
 /** The person's side: a page with the code, then Discord, then back here. */
 async function signIn(request: Request, env: Env, url: URL): Promise<Response> {
   if (request.method !== 'GET') {
@@ -223,6 +245,10 @@ export default {
 
     if (pathname === '/v1/report') {
       return report(request, env, origin)
+    }
+
+    if (pathname === '/v1/state') {
+      return state(request, env)
     }
 
     if (pathname === '/v1/connect') {

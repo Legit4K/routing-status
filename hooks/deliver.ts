@@ -4,7 +4,7 @@
 import type { EngineInterface } from 'claude-code'
 
 import type { Alert } from './alert'
-import { ask, connection, loseConnection, ownerKey, relayUrl } from './relay'
+import { ask, connection, isWeb, loseConnection, ownerKey, relayUrl } from './relay'
 import type { Queued, Tells } from './rules'
 
 const DAY_MS = 86_400_000
@@ -18,16 +18,19 @@ async function isKnown($: EngineInterface): Promise<boolean> {
   return (await ownerKey($)) !== undefined || (await connection($)) !== undefined
 }
 
-/** What is worth telling: being de-routed only where the relay knows who it is about. */
+/** What is worth telling: being de-routed, or anything from the web, only where the relay knows who it is about. */
 export async function tells($: EngineInterface): Promise<Tells> {
   const hasRelay = (await relayUrl($)) !== ''
 
-  return { routed: hasRelay, standard: hasRelay && (await isKnown($)) }
+  const isSomeone = await isKnown($)
+
+  return { routed: hasRelay && (isSomeone || !(await isWeb($))), standard: hasRelay && isSomeone }
 }
 
 /** Says once, where someone can read it, what will be sent. */
 export async function showNotice($: EngineInterface): Promise<void> {
-  if ((await relayUrl($)) === '' || (await isKnown($))) {
+  // On the web nothing is sent about someone who is not signed in, so there is nothing to say.
+  if ((await relayUrl($)) === '' || (await isKnown($)) || (await isWeb($))) {
     return
   }
 
@@ -64,7 +67,14 @@ export async function report(
     ...(key !== undefined && { authorization: `Bearer ${key}` }),
     ...(me !== undefined && { 'x-connection': me.token }),
   }
-  const reply = await ask($, 'POST', '/v1/report', headers, { event, model, id, effort, standard })
+  const reply = await ask($, 'POST', '/v1/report', headers, {
+    event,
+    model,
+    id,
+    effort,
+    standard,
+    ...((await isWeb($)) && { surface: 'web' }),
+  })
 
   if (reply === null) {
     return { isDone: false, note: 'relay not reached' }

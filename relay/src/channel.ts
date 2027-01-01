@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 
-import { decide, EMPTY } from './ledger.ts'
+import { decide, EMPTY, routedOnWeb } from './ledger.ts'
 import type { Ledger, Options, Recent, Report } from './ledger.ts'
 import { message } from './message.ts'
 import type { View } from './message.ts'
@@ -165,11 +165,34 @@ export class Channel extends DurableObject<ChannelEnv> {
 
   // ---- reports
 
-  report(report: Report, isOwner: boolean, user: string | null, images: string): Promise<Outcome> {
-    return this.inTurn(() => this.handle(report, isOwner, user ?? undefined, images))
+  report(report: Report, hasKey: boolean, user: string | null, images: string): Promise<Outcome> {
+    return this.inTurn(async () => {
+      // The owner's key and Discord account came together: from now on the account alone
+      // says that it is the owner, where there is no key. Only Discord can vouch for it.
+      const owner = await this.ctx.storage.get<string>('owner')
+
+      if (hasKey && user !== null && user !== owner) {
+        await this.ctx.storage.put('owner', user)
+      }
+
+      return this.handle(report, hasKey || (user !== null && user === owner), hasKey, user ?? undefined, images)
+    })
   }
 
-  private async handle(report: Report, isOwner: boolean, user: string | undefined, images: string): Promise<Outcome> {
+  /** The models this person is routed on, on the web, as last reported. */
+  async memoryOf(user: string): Promise<ReturnType<typeof routedOnWeb>> {
+    const isOwner = user === (await this.ctx.storage.get<string>('owner'))
+
+    return routedOnWeb(await this.ctx.storage.get<Recent>(`recent:${isOwner ? 'owner' : user}`))
+  }
+
+  private async handle(
+    report: Report,
+    isOwner: boolean,
+    hasKey: boolean,
+    user: string | undefined,
+    images: string,
+  ): Promise<Outcome> {
     const { PUBLIC_MODE, DAILY_CAP, USER_CAP, ROLE_ID } = this.env
     const options: Options = {
       mode: PUBLIC_MODE === 'mention' || PUBLIC_MODE === 'post' ? PUBLIC_MODE : 'off',
@@ -180,7 +203,7 @@ export class Channel extends DurableObject<ChannelEnv> {
     const before = (await this.ctx.storage.get<Ledger>('ledger')) ?? EMPTY
     const recent = isOwner || user !== undefined ? await this.ctx.storage.get<Recent>(key) : undefined
     const now = Date.now()
-    const sender = { isOwner, ...(user !== undefined && { user }) }
+    const sender = { isOwner, hasKey, ...(user !== undefined && { user }) }
     const { post, role, mention, reason, ledger, recent: after } = decide(before, recent, report, now, sender, options)
 
     if (post) {
@@ -214,7 +237,7 @@ export class Channel extends DurableObject<ChannelEnv> {
     return Number(this.env.GATHER_MS) || 60_000
   }
 
-  private nameOf = ({ event, model, id }: Report) => `news:${event}/${model}/${id}`
+  private nameOf = ({ event, model, id, surface }: Report) => `news:${surface ?? 'cli'}/${event}/${model}/${id}`
 
   private async openGathering(report: Report, images: string, now: number): Promise<void> {
     const until = now + this.gatherMs
@@ -289,7 +312,7 @@ export class Channel extends DurableObject<ChannelEnv> {
 
   private async post(report: Report, view: View): Promise<boolean> {
     const event = report.event === 'standard' ? 'standard' : 'routed'
-    const body = message({ ...report, event }, view)
+    const body = message({ ...report, event }, { ...view, isWeb: report.surface === 'web' })
 
     try {
       const res = await fetch(`${this.env.DISCORD_WEBHOOK}?wait=true`, {

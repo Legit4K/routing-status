@@ -4,6 +4,7 @@
 import type { EngineInterface } from 'claude-code'
 
 import { currentModels } from './alert'
+import { isWeb } from './relay'
 
 const API = 'https://api.anthropic.com/api'
 /** One session looks at the other classes for all; the next one may after this long. */
@@ -46,7 +47,12 @@ async function get($: EngineInterface, path: string): Promise<unknown> {
 
 /** The model's routing token now, '' for none; null when the server gave no answer. */
 export async function liveToken($: EngineInterface, model: string): Promise<string | null> {
-  return tokenFromBootstrap(await get($, `claude_cli/bootstrap?entrypoint=cli&model=${encodeURIComponent(model)}`))
+  // The web has routing tokens of its own, and a session there may ask for no others.
+  const entrypoint = (await isWeb($)) ? 'remote' : 'cli'
+
+  return tokenFromBootstrap(
+    await get($, `claude_cli/bootstrap?entrypoint=${entrypoint}&model=${encodeURIComponent(model)}`),
+  )
 }
 
 type Listed = { at: number; models: string[] }

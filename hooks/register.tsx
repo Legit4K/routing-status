@@ -11,7 +11,7 @@ import type { Track } from './rules'
 import { drawSetup, SETUP_PANE } from './setup'
 import { liveToken, otherTokens, tokenOf } from './server'
 import type { ClientData } from './server'
-import { track, trackOf } from './track'
+import { recall, track, trackOf } from './track'
 
 // Whether the selected model is routed to another variant. First the server's own
 // answer: the same bootstrap request the CLI sends at launch (GET /api/claude_cli/
@@ -206,6 +206,7 @@ async function follow($: EngineInterface, model: string, token: string | null): 
       const round: { model: string; token: string | null } = waiting
       waiting = undefined
       await checkIn($).catch(() => undefined)
+      await recall($).catch(() => undefined)
       const tokens = await otherTokens($, round.model).catch(() => ({}) as Record<string, string>)
 
       if (round.token !== null) {

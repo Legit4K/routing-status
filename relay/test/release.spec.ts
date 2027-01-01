@@ -22,7 +22,8 @@ test('the catalogue points at this version, over https, with its checksum', () =
     url: `https://routing-status.voxelbench.workers.dev/${name}`,
     sha256: createHash('sha256').update(zip).digest('hex'),
   })
-  assert.deepEqual(readdirSync(at('public')).filter(f => f.endsWith('.zip')), [name])
+  assert.deepEqual(readdirSync(at('public')).filter(f => f.endsWith('.zip')).sort(), [name, 'routing-status.zip'])
+  assert.ok(readFileSync(at('public/routing-status.zip')).equals(zip))
 })
 
 test('the zip holds the mod as Git knows it, and none of the relay', () => {

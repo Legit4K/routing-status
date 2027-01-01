@@ -8,7 +8,7 @@ A Cloudflare Worker that posts to the one Discord channel. It keeps the webhook 
 | Signed in | That person | Every time, up to `USER_CAP` a day |
 | Not signed in | Nobody | Routed only, once per variant in 7 days, up to `DAILY_CAP` a day |
 
-The role is pinged once per class (Opus, Sonnet, ...) in 7 days, and once for classes routed within 10 minutes of each other. People with the same news within a minute share a message.
+The role is pinged once per class (Opus, Sonnet, ...) in 7 days, and once for classes routed within 10 minutes of each other. People with the same news within a minute share a message. Claude Code on the web is news of its own. Its sessions forget everything, so the relay remembers what they last reported (`GET /v1/state`).
 
 ## Set up
 
@@ -30,7 +30,7 @@ A sign-in is deleted when its computer disconnects or removes the mod, and when 
 
 ## Release a new version of the mod
 
-The relay also hands out the mod. Raise `version` in `.claude-plugin/plugin.json`, then `npm run deploy`: it packs the mod's own files into a zip and lists it in `marketplace.json`, both in `public/`. Without a new version number, nobody gets the update.
+The relay also hands out the mod. Raise `version` in `.claude-plugin/plugin.json`, then `npm run deploy`: it packs the mod's own files into a zip and lists it in `marketplace.json`, both in `public/`. `routing-status.zip` is always the latest, for uploading to claude.ai. Without a new version number, nobody gets the update.
 
 ## Change
 

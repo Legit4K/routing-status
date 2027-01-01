@@ -55,6 +55,12 @@ test('de-routed: the people it is about, in rose', () => {
   assert.equal(m.embeds[0]!.footer.text, 'discord.gg/devmode')
 })
 
+test('an alert from the web says so', () => {
+  const m = message({ event: 'routed', ...FACTS }, { ...VIEW, users: ['1'], isWeb: true })
+  assert.equal(m.embeds[0]!.footer.text, 'Claude Code Web · Effort 25 at xhigh, normally 40 · discord.gg/devmode')
+  assert.equal(message({ event: 'standard', ...FACTS }, { ...VIEW, isWeb: true }).embeds[0]!.footer.text, 'Claude Code Web · discord.gg/devmode')
+})
+
 test('nobody to mention: no text above, and words below', () => {
   const m = message({ event: 'routed', ...FACTS }, { ...VIEW, who: 'Public user' })
   assert.equal('content' in m, false)

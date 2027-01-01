@@ -146,6 +146,35 @@ test('the owner: the role first, then them; when de-routed only them', async () 
   assert.deepEqual(w.posts[3].allowed_mentions, { parse: [], roles: [], users: [OWNER] })
 })
 
+const memory = async (token: string) => (await call(w, 'GET', '/v1/state', { ...from(), 'x-connection': token })).body
+
+test('on the web: alerts say so, and a new session can ask where things stood', async () => {
+  const token = await connect(CAT, 'cat')
+  assert.deepEqual(await memory(token), { routed: {} })
+  w.posts.length = 0
+  const there = { surface: 'web', id: 'abababababababab' }
+  assert.equal((await report(token, there)).body.posted, true)
+  assert.match(w.posts[0].embeds[0].footer.text, /^Claude Code Web · /)
+  assert.deepEqual(await memory(token), { routed: { 'claude-opus-5-5': { id: 'abababababababab', effort: 25, standard: 40 } } })
+  assert.equal((await report(token, there)).body.reason, 'repeat')
+  assert.equal((await call(w, 'GET', '/v1/state', { ...from(), 'x-connection': 'f'.repeat(64) })).status, 401)
+  assert.equal((await call(w, 'GET', '/v1/state', from())).status, 400)
+})
+
+test('the owner is known by their Discord where the key is not, once the two came together', async () => {
+  const other = await connect(OWNER, 'legit')
+  const there = { surface: 'web', model: 'claude-fable-5-2', id: 'cdcdcdcdcdcdcdcd' }
+  await report(await connect(OWNER, 'legit'), { event: 'standard' }, KEY)
+  w.posts.length = 0
+  assert.equal((await report(other, there)).body.reason, 'owner')
+  assert.equal(w.posts[0].content, `<@${OWNER}>`) // the role was pinged a moment ago, for another class
+  assert.deepEqual((await memory(other)).routed['claude-fable-5-2'], { id: 'cdcdcdcdcdcdcdcd', effort: 25, standard: 40 })
+  // Someone else with the same news stays someone else.
+  const cat = await connect(CAT, 'cat')
+  assert.equal((await report(cat, { ...there, id: 'efefefefefefefef' })).body.reason, 'signed-in')
+  assert.equal(w.posts.at(-1).content, `<@${CAT}>`)
+})
+
 test('disconnected: the token is worth nothing, and the mod is told instead of posting namelessly', async () => {
   const token = await connect(BEN, 'ben')
   assert.equal((await call(w, 'DELETE', '/v1/connect', { ...from(), 'x-connection': token })).status, 200)

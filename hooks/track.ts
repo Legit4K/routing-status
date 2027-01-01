@@ -6,6 +6,7 @@ import type { EngineInterface } from 'claude-code'
 import { routingId } from './alert'
 import { deliver, hasMail, showNotice, tells } from './deliver'
 import { testEffort } from './effort'
+import { isWeb, routedBefore } from './relay'
 import { NEW, settle, step } from './rules'
 import type { Track } from './rules'
 
@@ -17,6 +18,28 @@ const keyOf = (model: string) => `model:${model}`
 
 export async function trackOf($: EngineInterface, model: string): Promise<Track> {
   return ((await $.store.get(keyOf(model))) as Track | undefined) ?? NEW
+}
+
+/**
+ * A new web session knows nothing of the ones before. It takes over what they last
+ * reported, so that it speaks up about changes alone.
+ */
+export async function recall($: EngineInterface): Promise<void> {
+  if (!(await isWeb($)) || (await $.store.get('recalled')) !== undefined) {
+    return
+  }
+
+  const routed = await routedBefore($)
+
+  if (routed === null) {
+    return
+  }
+
+  for (const [model, routing] of Object.entries(routed)) {
+    await $.store.set(keyOf(model), { state: 'routed', routing, queue: [] } satisfies Track, { ifVersion: 0 })
+  }
+
+  await $.store.set('recalled', await $.clock.now())
 }
 
 /** Takes in one live check: `token` is the routing token the server gave, '' for none. */

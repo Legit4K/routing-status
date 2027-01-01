@@ -11,8 +11,8 @@ export type RoutingStatus = {
   source: 'live' | 'cached'
 }
 
-/** The sign-in link that /routing setup shows, and the code its page repeats. */
-export type SetupView = { url: string; code: string }
+/** What /routing setup shows: the sign-in link with the code its page repeats, then, on the web, the line to keep. */
+export type SetupView = { step: 'sign-in'; url: string; code: string } | { step: 'keep'; line: string; name: string; isShown?: true }
 
 declare module 'claude-code' {
   interface PluginState {

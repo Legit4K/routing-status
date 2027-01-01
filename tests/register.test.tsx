@@ -44,6 +44,10 @@ type World = {
   /** Tokens that checked in, and what the relay says to that; 0: it cannot be reached. */
   present: string[]
   presence: number
+  /** Where the person's web sessions stood, as the relay remembers it. */
+  before: Record<string, object>
+  copied: string[]
+  canCopy: boolean
   logs: string[]
   /** Panes closed. */
   closed: string[]
@@ -61,6 +65,9 @@ const world = (over: Partial<World> = {}): World => ({
   gone: [],
   present: [],
   presence: 200,
+  before: {},
+  copied: [],
+  canCopy: true,
   logs: [],
   closed: [],
   ...over,
@@ -72,6 +79,8 @@ type Opts = {
   /** The owner's key file; absent for a public user. */
   key?: string
   relayUrl?: string
+  /** Variables of the environment, such as those of a web session. */
+  env?: Record<string, string>
   /** False: nothing here can show a pane. */
   hasPanes?: false
   seen?: string[]
@@ -94,7 +103,13 @@ function engine(
   const { w = world(), store = {}, key, relayUrl = '' } = rest
   const clock = mock.clock(on)
   mock.store(on, store)
-  mock.env(on, { HOME: '/home/u', ROUTING_STATUS_RELAY: relayUrl })
+  mock.env(on, { HOME: '/home/u', ROUTING_STATUS_RELAY: relayUrl, ...rest.env })
+  on('ui.copy', (_, e) => {
+    w.copied.push(e.text)
+
+    return { value: w.canCopy ? { isCopied: true } : { isCopied: false, reason: 'unanswered' } } as never
+  })
+  on('ui.toast', () => ({ value: undefined }) as never)
   on('ui.open', () => ({ value: { isPlaced: rest.hasPanes !== false } }) as never)
   on('ui.close', (_, e) => {
     w.closed.push(e.id)
@@ -161,6 +176,10 @@ function engine(
       }
 
       return reply(200, JSON.stringify({ state: w.state, ...(w.state === 'connected' && { name: 'ann' }) }))
+    }
+
+    if (e.url === `${RELAY}/v1/state`) {
+      return reply(200, JSON.stringify({ routed: w.before }))
     }
 
     if (e.url.startsWith(RELAY)) {
@@ -859,4 +878,99 @@ test('/routing test sends the owner’s test, also by its old name', async ($, o
   expect(await run($, 'test')).toBe('Test alert: posted')
   expect(await run($, 'alerts test')).toBe('Test alert: posted')
   expect(w.reports.map(r => r.body.event)).toEqual(['test', 'test'])
+})
+
+// ---- Claude Code on the web
+
+const KEY = `ROUTING_STATUS_KEY=ann:${'a'.repeat(64)}`
+const WEB = { CLAUDE_CODE_REMOTE: 'true' }
+const KEYED = { ...WEB, ROUTING_STATUS_KEY: KEY.slice('ROUTING_STATUS_KEY='.length) }
+const THERE = { w: world(), relayUrl: RELAY, surfaces: ['desktop'] }
+
+test('on the web the tokens are asked for as the web does, and the words are pinned', async ($, on) => {
+  const seen: string[] = []
+  const pins: (string | undefined)[] = []
+  const clock = engine(on, OPUS, live(), { ...THERE, w: world(), env: WEB, seen, pins })
+  await $.session.start(START)
+  await clock.settle()
+
+  expect(seen[0]).toContain(`entrypoint=remote&model=${OPUS}`)
+  expect(pins.at(-1)).toBe('not routed to Opus Next')
+})
+
+test('on the web without a sign-in: no notice, and nothing is reported', async ($, on) => {
+  const w = world()
+  const store = { [`model:${M}`]: routed(A), notice: -600_000 }
+  const clock = engine(on, M, live(), { ...THERE, w, env: WEB, store })
+  await $.session.start(START)
+  await clock.settle()
+  await clock.advance(1_200_000)
+
+  expect([w.logs, w.reports]).toEqual([[], []])
+})
+
+test('a new web session with the key: connected at once, and reports as the web', async ($, on) => {
+  const w = world()
+  const clock = engine(on, M, live(A), { ...THERE, w, env: KEYED, store: fresh() })
+  await $.session.start(START)
+  await clock.settle()
+
+  expect(w.reports).toEqual([{ body: { event: 'routed', ...FACTS, surface: 'web' }, connection: 'a'.repeat(64) }])
+  expect(await run($, '')).toContain('Discord: connected as @ann.')
+})
+
+test('a new web session carries on: a routing that ended meanwhile is told, one still there is not', async ($, on) => {
+  const w = world({ before: { [OPUS]: { id: A, effort: 15, standard: 25 } } })
+  const clock = engine(on, OPUS, live(), { ...THERE, w, env: KEYED })
+  await $.session.start(START)
+  await clock.settle()
+  await clock.advance(60_000)
+  await clock.advance(60_000)
+  expect(w.reports.map(r => r.body)).toEqual([
+    { event: 'standard', model: OPUS, id: A, effort: 15, standard: 25, surface: 'web' },
+  ])
+})
+
+test('in the terminal the relay is not asked where things stood, and a key that is no key is no sign-in', async ($, on) => {
+  const w = world({ before: { [OPUS]: { id: A, effort: 15, standard: 25 } } })
+  const clock = engine(on, OPUS, live(), { w, relayUrl: RELAY, store: ANN, env: { ROUTING_STATUS_KEY: 'ann:<b>' } })
+  await $.session.start(START)
+  await clock.settle()
+  await clock.advance(120_000)
+  expect(w.reports).toEqual([])
+  await run($, 'disconnect')
+  expect(await run($, '')).toContain('Discord: not connected')
+})
+
+test('/routing setup on the web ends with the key: copied, or shown where that is not possible', async ($, on) => {
+  const w = world({ canCopy: false })
+  const clock = engine(on, M, live(), { ...THERE, w, env: WEB })
+  await $.session.start(START)
+  await run($, 'setup')
+  w.state = 'connected'
+  await clock.advance(3_000)
+  expect(w.closed).toEqual([])
+  expect(w.logs.at(-1)).toContain('for this session')
+
+  const ui = await $.ui.mount({ ...SETUP, surface: 'desktop' })
+  const shown = async () => (await ui.find({ type: 'Text', text: /^ROUTING_STATUS_KEY=/ })) !== undefined
+  expect(await shown()).toBe(false)
+  await ui.press({ key: 'copy-key' })
+  expect(w.copied).toEqual(['ROUTING_STATUS_KEY=ann:token-1'])
+  expect(await shown()).toBe(true)
+  await ui.press({ key: 'done' })
+  expect(w.closed).toEqual(['routing-setup'])
+  await ui.unmount()
+  // The key is a secret: never in the conversation.
+  expect(w.logs.some(l => l.includes('token-1'))).toBe(false)
+})
+
+test('a key that was given up is not used again, though it is still in the settings', async ($, on) => {
+  const w = world()
+  const clock = engine(on, M, live(), { ...THERE, w, env: KEYED })
+  await $.session.start(START)
+  await clock.settle()
+  expect(await run($, 'disconnect')).toContain('take ROUTING_STATUS_KEY out')
+  expect(w.gone).toEqual(['a'.repeat(64)])
+  expect(await run($, '')).toContain('Discord: not connected')
 })

@@ -37,6 +37,8 @@ for (const old of readdirSync(out).filter(entry => entry.endsWith('.zip'))) {
   rmSync(new URL(old, out))
 }
 writeFileSync(new URL(file, out), zip)
+// The latest one under a name that stays, for uploading to claude.ai.
+writeFileSync(new URL(`${name}.zip`, out), zip)
 writeFileSync(
   new URL('marketplace.json', out),
   `${JSON.stringify(

@@ -44,6 +44,16 @@ claude plugin marketplace update routing-status-mod
 claude plugin update routing-status@routing-status-mod
 ```
 
+### Claude Code on the web
+
+The web is routed separately from the terminal, and alerts from there say "Claude Code Web".
+
+1. Download [routing-status.zip](https://routing-status.voxelbench.workers.dev/routing-status.zip). On claude.ai, open **Customize > Plugins**, choose **Add > Upload plugin** and pick the file.
+2. In your cloud environment's settings, allow the domain `routing-status.voxelbench.workers.dev` under **Network access**.
+3. Start a new web session, type `/routing setup` in full and sign in with Discord. It then gives you a key to save under **Environment variables**, so that later sessions stay connected.
+
+Without the sign-in, nothing is posted about your web sessions. New versions have to be uploaded again.
+
 ## Commands
 
 | Command | What it does |
@@ -57,7 +67,7 @@ claude plugin update routing-status@routing-status-mod
 **The mod reports routings to a channel in Dev Mode, and this cannot be turned off.** A report holds the model, the routing ID and the two effort numbers. It never holds your prompts, your code or your Claude account.
 
 - **Signed in with Discord:** the channel mentions you by name, each time you are routed or de-routed. We keep your Discord ID and your last alert for each model, and nothing else of your account. Both are deleted when you disconnect, remove the mod or turn it off, and after 30 days without using it. To know that, the mod checks in with our relay once a day. Alerts already posted stay in the channel.
-- **Not signed in:** you appear as "Public user". The mod tells you this on first run and sends nothing for the next 10 minutes.
+- **Not signed in:** you appear as "Public user", and only for the terminal. The mod tells you this on first run and sends nothing for the next 10 minutes.
 
 Our relay runs on Cloudflare, which sees your IP address as any website would; we don't store it. If you don't want any of this, uninstall the mod.
 

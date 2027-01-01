@@ -13,10 +13,14 @@ const ROLLOUT = DAY / 144
 const FAMILIES = ['opus', 'sonnet', 'haiku', 'fable']
 
 /** `test` is the owner's own check that the relay reaches the channel. */
-export type Report = Facts & { event: 'routed' | 'standard' | 'test' }
+export type Report = Facts & {
+  event: 'routed' | 'standard' | 'test'
+  /** From Claude Code on the web, which is routed apart from the terminal. */
+  surface?: 'web'
+}
 
-/** Who sent it: the owner, someone signed in with Discord (`user`, their ID), or neither. */
-export type Sender = { isOwner: boolean; user?: string }
+/** Who sent it: the owner, someone signed in with Discord (`user`, their ID), or neither. `hasKey`: the owner's own key came along. */
+export type Sender = { isOwner: boolean; hasKey?: boolean; user?: string }
 
 export type Options = {
   /** What others than the owner get: posts that mention them, posts alone, or nothing. */
@@ -38,7 +42,19 @@ export type Ledger = {
 }
 
 /** The last news about one person, by model. */
-export type Recent = { models: Record<string, { news: string; at: number }>; day: number; posts: number }
+type News = { news: string; at: number; facts?: { id: string; effort: number; standard: number } }
+export type Recent = { models: Record<string, News>; day: number; posts: number }
+
+const WEB = 'web/'
+
+/** Which models a person is routed on, on the web, as last reported. A session there starts without a memory of its own. */
+export function routedOnWeb(recent: Recent | undefined): Record<string, { id: string; effort: number; standard: number }> {
+  return Object.fromEntries(
+    Object.entries(recent?.models ?? {}).flatMap(([model, { news, facts }]) =>
+      model.startsWith(WEB) && news.startsWith('routed ') && facts !== undefined ? [[model.slice(WEB.length), facts]] : [],
+    ),
+  )
+}
 
 export type Decision = {
   post: boolean
@@ -60,7 +76,7 @@ export function decide(
   recent: Recent | undefined,
   report: Report,
   now: number,
-  { isOwner, user }: Sender,
+  { isOwner, hasKey = false, user }: Sender,
   { mode, dailyCap, userCap }: Options,
 ): Decision {
   const day = Math.floor(now / DAY)
@@ -87,14 +103,17 @@ export function decide(
 
   if (isOwner || user !== undefined) {
     const news = `${report.event} ${report.id}`
-    const last = recent?.models?.[report.model]
+    const isWeb = report.surface === 'web'
+    const place = `${isWeb ? WEB : ''}${report.model}`
+    const last = recent?.models?.[place]
     const posts = recent?.day === day ? recent.posts : 0
 
-    if (last?.news === news && now - last.at < REPEAT) {
+    // Every web session finds out for itself: there, the same again is never news.
+    if (last?.news === news && (isWeb || now - last.at < REPEAT)) {
       return skip('repeat')
     }
 
-    if (!isOwner && posts >= userCap) {
+    if (!hasKey && posts >= userCap) {
       return skip('daily-cap')
     }
 
@@ -112,11 +131,18 @@ export function decide(
         ...(isOwnRouting && { classes: { ...ledger.classes, [family]: now } }),
         ...(role && { role: now }),
       },
-      recent: { models: { ...recent?.models, [report.model]: { news, at: now } }, day, posts: posts + 1 },
+      recent: {
+        models: {
+          ...recent?.models,
+          [place]: { news, at: now, facts: { id: report.id, effort: report.effort, standard: report.standard } },
+        },
+        day,
+        posts: posts + 1,
+      },
     }
   }
 
-  if (!isRouted) {
+  if (!isRouted || report.surface === 'web') {
     return skip('not-signed-in')
   }
 
@@ -143,7 +169,7 @@ export function parseReport(body: unknown, isOwner: boolean): Report | null {
     return null
   }
 
-  const { event, model, id, effort, standard } = body as Record<string, unknown>
+  const { event, model, id, effort, standard, surface } = body as Record<string, unknown>
   const isEvent = event === 'routed' || event === 'standard' || (event === 'test' && isOwner)
 
   if (!isEvent || typeof model !== 'string' || typeof id !== 'string' || !isEffort(effort) || !isEffort(standard)) {
@@ -154,5 +180,7 @@ export function parseReport(body: unknown, isOwner: boolean): Report | null {
   const isKnownFamily = family !== undefined && (isOwner || FAMILIES.includes(family))
   const isId = isOwner ? /^[\w-]{4,64}$/.test(id) : /^[0-9a-f]{8,64}$/.test(id)
 
-  return isKnownFamily && isId && effort !== standard ? { event, model, id, effort, standard } : null
+  return isKnownFamily && isId && effort !== standard
+    ? { event, model, id, effort, standard, ...(surface === 'web' && { surface }) }
+    : null
 }

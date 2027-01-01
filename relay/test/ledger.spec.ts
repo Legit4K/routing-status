@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { DAY, decide, EMPTY, parseReport } from '../src/ledger.ts'
+import { DAY, decide, EMPTY, parseReport, routedOnWeb } from '../src/ledger.ts'
 import type { Options, Recent, Report, Sender } from '../src/ledger.ts'
 
 const T0 = Date.UTC(2026, 11, 31, 12)
@@ -10,7 +10,7 @@ const A = 'aaaaaaaaaaaaaaaa'
 const B = 'bbbbbbbbbbbbbbbb'
 const on = (id = A, model = 'claude-opus-5-5'): Report => ({ event: 'routed', model, id, effort: 25, standard: 40 })
 const off = (id = A): Report => ({ ...on(id), event: 'standard' })
-const OWNER: Sender = { isOwner: true, user: '1' }
+const OWNER: Sender = { isOwner: true, hasKey: true, user: '1' }
 const ANN: Sender = { isOwner: false, user: '2' }
 const BEN: Sender = { isOwner: false, user: '3' }
 const NOBODY: Sender = { isOwner: false }
@@ -87,7 +87,7 @@ test('the modes: post drops the mention, off drops the post, and the owner is no
 })
 
 test('an owner who is not signed in still pings the role', () => {
-  assert.deepEqual(play([[0, on(), { isOwner: true }], [0, off(), { isOwner: true }]]), ['post+role', 'post'])
+  assert.deepEqual(play([[0, on(), { isOwner: true, hasKey: true }], [0, off(), { isOwner: true, hasKey: true }]]), ['post+role', 'post'])
 })
 
 test('a test mentions the owner and changes nothing: the next real routing still pings the role', () => {
@@ -101,6 +101,37 @@ test('what version 2.0 remembered about a person is no obstacle', () => {
   assert.equal(decide(EMPTY, old, on(), T0, ANN, OPTIONS).post, true)
 })
 
+const web = (report: Report): Report => ({ ...report, surface: 'web' })
+
+test('the web is news of its own, and only for people who are signed in', () => {
+  assert.deepEqual(play([[0, on(), ANN], [0, web(on()), ANN], [0, web(on()), NOBODY]]), ['post+person', 'post+person', 'not-signed-in'])
+})
+
+test('a web session that starts anew has nothing new to say, however much later', () => {
+  assert.deepEqual(
+    play([[0, web(on()), ANN], [3, web(on()), ANN], [4, web(off()), ANN], [6, web(off()), ANN], [7, web(on()), ANN]]),
+    ['post+person', 'repeat', 'post+person', 'repeat', 'post+person'],
+  )
+})
+
+test('the owner on the web: the role is pinged, by the same 7-day rule, and the daily limit holds without the key', () => {
+  const there: Sender = { ...OWNER, hasKey: false }
+  assert.deepEqual(play([[0, web(on()), there], [1, on(), OWNER], [2, web(on(B, 'claude-sonnet-5-6')), there]]), [
+    'post+role+person', 'post+person', 'post+role+person',
+  ])
+  const flips = play(Array.from({ length: 6 }, (_, i) => [i * MIN, web(i % 2 ? off() : on()), there]))
+  assert.deepEqual(flips.map(r => r.startsWith('post')), [true, true, true, true, false, false])
+})
+
+test('what is remembered about the web says enough to carry on from', () => {
+  const d = decide(EMPTY, undefined, web(on()), T0, ANN, OPTIONS)
+  assert.deepEqual(routedOnWeb(d.recent), { 'claude-opus-5-5': { id: A, effort: 25, standard: 40 } })
+  const e = decide(d.ledger, d.recent, web(off()), T0 + DAY, ANN, OPTIONS)
+  assert.deepEqual(routedOnWeb(e.recent), {})
+  assert.deepEqual(routedOnWeb(decide(EMPTY, undefined, on(), T0, ANN, OPTIONS).recent), {}) // the terminal is another matter
+  assert.deepEqual(routedOnWeb(undefined), {})
+})
+
 test('memory older than the window is dropped', () => {
   const first = decide(EMPTY, undefined, on(), T0, NOBODY, OPTIONS)
   const d = decide(first.ledger, undefined, on(B), T0 + 9 * DAY, NOBODY, OPTIONS)
@@ -109,7 +140,8 @@ test('memory older than the window is dropped', () => {
 
 test('a report is rebuilt from checked fields; anything odd is refused', () => {
   const ok = { event: 'routed', model: 'claude-opus-5-5', id: A, effort: 25, standard: 40 }
-  assert.deepEqual(parseReport({ ...ok, extra: 'x', user: '1' }, false), ok)
+  assert.deepEqual(parseReport({ ...ok, extra: 'x', user: '1', surface: '<b>' }, false), ok)
+  assert.deepEqual(parseReport({ ...ok, surface: 'web' }, false), { ...ok, surface: 'web' })
   const bad: unknown[] = [
     null, [], 'x', {}, { ...ok, event: 'other' }, { ...ok, event: 'test' }, { ...ok, model: 'claude-opus-5-5 <@&1>' },
     { ...ok, model: 'claude-scam-1-0' }, { ...ok, id: '@everyone' }, { ...ok, id: 'free-nitro-example' },

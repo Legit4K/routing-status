@@ -60,16 +60,19 @@ export type View = {
   who?: string
   at: number
   images: string
+  /** It is about Claude Code on the web. */
+  isWeb?: boolean
   /** Looks like the real thing, but the role is only shown, not notified. */
   isTest?: boolean
 }
 
-export function message(alert: Alert, { role, users, who, at, images, isTest = false }: View) {
+export function message(alert: Alert, { role, users, who, at, images, isWeb = false, isTest = false }: View) {
   const { event, effort, standard } = alert
   const picture = imagePath(alert, at)
   const below = [
     ...(isTest ? ['Test'] : []),
     ...(who === undefined ? [] : [who]),
+    ...(isWeb ? ['Claude Code Web'] : []),
     ...(event === 'routed' ? [`Effort ${effort} at xhigh, normally ${standard}`] : []),
     INVITE,
   ]
