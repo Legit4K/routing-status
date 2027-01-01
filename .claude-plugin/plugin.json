@@ -1,6 +1,6 @@
 {
   "name": "routing-status",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "description": "Shows when Claude Code routes you to a different model variant, confirmed by an effort test, and mentions you on Discord when it does",
   "types": "./types/index.d.ts",
   "author": {

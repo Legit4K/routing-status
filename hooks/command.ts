@@ -5,7 +5,7 @@ import type { EngineInterface } from 'claude-code'
 import { inOrder, parseModel } from './alert'
 import { report } from './deliver'
 import { ask } from './effort'
-import { chooseWatch, connection, isWeb, ownerKey, relayUrl, routedBefore, watchOf } from './relay'
+import { chooseProfile, chooseWatch, connection, isWeb, ownerKey, PROFILE, profileOf, relayUrl, routedBefore, watchOf } from './relay'
 import type { Watch } from './relay'
 import { hasSeenWeb, watchedModels } from './server'
 import { openSetup, openWebKey, undoSetup } from './setup'
@@ -15,6 +15,7 @@ import { farOf } from './web'
 const USAGE = `/routing setup: connect your Discord to get alerts
 /routing web: use that sign-in in Claude Code on the web
 /routing watch: see or choose which of your computers runs the checks
+/routing profile: name this Claude account, if you use more than one
 /routing disconnect: undo it`
 const OWNER_USAGE = '/routing test: send a test alert, which pings only you'
 
@@ -99,6 +100,35 @@ async function watch($: EngineInterface, choice?: 'here' | 'all'): Promise<strin
     : `${WATCH.all} The others start again within an hour.`
 }
 
+const PROFILE_USAGE = `/routing profile <name>: name the Claude account you use here, such as main. Its alerts show the name
+/routing profile off: remove the name`
+
+async function profile($: EngineInterface, name?: string): Promise<string> {
+  const me = await connection($)
+
+  if (me === undefined) {
+    return 'A profile tells apart the Claude accounts on your Discord. Run /routing setup first.'
+  }
+
+  if (name === undefined) {
+    const now = await profileOf($)
+
+    return `${now === undefined ? 'No profile name yet.' : `Profile: ${now}.`}\n\n${PROFILE_USAGE}`
+  }
+
+  if (!PROFILE.test(name)) {
+    return `A profile name has 1 to 6 characters: a-z, 0-9, - and _.`
+  }
+
+  const isOff = name === 'off'
+
+  if (!(await chooseProfile($, me, isOff ? '' : name))) {
+    return 'The relay could not be reached. Try /routing profile again in a moment.'
+  }
+
+  return isOff ? 'This Claude account has no profile name any more.' : `This Claude account is now "${name}", and its alerts say so.`
+}
+
 async function overview($: EngineInterface, selected: string): Promise<string> {
   const role = await watchOf($)
   // What another computer looks after is not known here.
@@ -113,11 +143,12 @@ async function overview($: EngineInterface, selected: string): Promise<string> {
       lines.push(...(await webLines($, role)))
     }
 
+    const name = await profileOf($)
     const last = (await $.store.get('central')) as { note: string } | undefined
     const queued = (await Promise.all(models.map(model => trackOf($, model)))).flatMap(track => track.queue).length
     lines.push(
       '',
-      me === undefined ? 'Discord: not connected, so no alerts are posted.' : `Discord: connected as @${me.name}.`,
+      me === undefined ? 'Discord: not connected, so no alerts are posted.' : `Discord: connected as @${me.name}${name === undefined ? '' : ` (${name})`}.`,
       ...(role === undefined ? [] : [WATCH[role]]),
       ...(last === undefined ? [] : [`Last alert: ${last.note}.`]),
       ...(queued === 0 || me === undefined ? [] : [`Alerts waiting to be sent: ${queued}.`]),
@@ -163,7 +194,13 @@ export async function runCommand($: EngineInterface, args: string, model: string
 }
 
 async function answer($: EngineInterface, args: string, model: string): Promise<string> {
-  switch (args.trim().toLowerCase().replace(/\s+/g, ' ')) {
+  const asked = args.trim().toLowerCase().replace(/\s+/g, ' ')
+
+  if (asked.startsWith('profile ')) {
+    return profile($, asked.slice('profile '.length))
+  }
+
+  switch (asked) {
     case '':
       return overview($, model)
     case 'setup':
@@ -176,6 +213,8 @@ async function answer($: EngineInterface, args: string, model: string): Promise<
       return watch($, 'here')
     case 'watch all':
       return watch($, 'all')
+    case 'profile':
+      return profile($)
     case 'disconnect':
       return undoSetup($)
     case 'disconnect here':

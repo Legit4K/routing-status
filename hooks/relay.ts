@@ -58,6 +58,7 @@ export async function forget($: EngineInterface): Promise<void> {
   await $.store.delete('connection')
   await $.store.delete('webKey')
   await $.store.delete('watch')
+  await $.store.delete('profile')
 
   if (me !== undefined) {
     await $.store.set('spentKey', me.token)
@@ -115,6 +116,7 @@ export async function checkLink($: EngineInterface, token: string): Promise<'pen
   await $.store.set('connection', now)
   // Whether another computer does the checks is for the relay to say again, at the next check.
   await $.store.delete('watch')
+  await $.store.delete('profile')
   await $.store.delete('checkedIn')
 
   if (old !== undefined && old.token !== token) {
@@ -199,8 +201,19 @@ export async function watchOf($: EngineInterface): Promise<Watch | undefined> {
   return (await $.store.get('watch')) as Watch | undefined
 }
 
-/** Keeps what the relay said about it when this computer checked in. */
-async function keepWatch($: EngineInterface, { watch }: Record<string, unknown>): Promise<void> {
+/** What a person calls the Claude account that is used here, when they have more than one. */
+export async function profileOf($: EngineInterface): Promise<string | undefined> {
+  return (await $.store.get('profile')) as string | undefined
+}
+
+/** Keeps what the relay said about this place when it checked in. */
+async function keepAnswer($: EngineInterface, { watch, profile }: Record<string, unknown>): Promise<void> {
+  if (typeof profile === 'string') {
+    await $.store.set('profile', profile)
+  } else {
+    await $.store.delete('profile')
+  }
+
   const role = ROLES.find(one => one === watch)
 
   if (role === undefined) {
@@ -222,7 +235,32 @@ export async function chooseWatch(
     return false
   }
 
-  await keepWatch($, reply.body)
+  await keepAnswer($, reply.body)
+
+  return true
+}
+
+/** What a profile may be called: it is shown in the alerts. */
+export const PROFILE = /^[a-z0-9_-]{1,6}$/
+
+/**
+ * Names the Claude account used here, '' for no name; false when the relay could not be
+ * told. The web key made here is for the same account, and gets the same name.
+ */
+export async function chooseProfile($: EngineInterface, { token }: Connection, name: string): Promise<boolean> {
+  const path = `/v1/connect?${(await isWeb($)) ? '' : 'watch=auto&'}profile=${name}`
+  const reply = await ask($, 'PUT', path, { 'x-connection': token })
+
+  if (reply?.status !== 200 || (reply.body.profile ?? '') !== name) {
+    return false
+  }
+
+  await keepAnswer($, reply.body)
+  const key = await $.store.get('webKey')
+
+  if (typeof key === 'string') {
+    await ask($, 'PUT', `/v1/connect?profile=${name}`, { 'x-connection': key })
+  }
 
   return true
 }
@@ -253,7 +291,7 @@ export async function checkIn($: EngineInterface): Promise<void> {
   if (reply?.status === 401) {
     await loseConnection($)
   } else if (reply?.status === 200) {
-    await keepWatch($, reply.body)
+    await keepAnswer($, reply.body)
   }
 }
 

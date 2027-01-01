@@ -23,8 +23,15 @@ export function authorizeUrl(env: DiscordEnv, origin: string, state: string): st
   return `https://discord.com/oauth2/authorize?${query}`
 }
 
+/** `name` is the unique one; `shown` is the one they chose to be seen by. */
+export type Person = { id: string; name: string; shown: string }
+
+/** A name as it can stand in an alert: one line, with nothing invisible that could turn it around. */
+const plain = (name: unknown) =>
+  typeof name === 'string' ? [...name.replace(/\p{C}/gu, '').replace(/\s+/g, ' ').trim()].slice(0, 32).join('') : ''
+
 /** The person behind a code from Discord, or null when Discord does not vouch for it. */
-export async function whoIs(env: DiscordEnv, origin: string, code: string): Promise<{ id: string; name: string } | null> {
+export async function whoIs(env: DiscordEnv, origin: string, code: string): Promise<Person | null> {
   const api = env.DISCORD_API ?? 'https://discord.com/api/v10'
   const app = {
     'content-type': 'application/x-www-form-urlencoded',
@@ -48,7 +55,7 @@ export async function whoIs(env: DiscordEnv, origin: string, code: string): Prom
 
     const { access_token: token } = (await granted.json()) as { access_token: string }
     const asked = await fetch(`${api}/users/@me`, { headers: { authorization: `Bearer ${token}` }, signal })
-    const { id, username } = asked.ok ? ((await asked.json()) as { id?: unknown; username?: unknown }) : {}
+    const { id, username, global_name }: Record<string, unknown> = asked.ok ? await asked.json() : {}
     await fetch(`${api}/oauth2/token/revoke`, {
       method: 'POST',
       headers: app,
@@ -56,7 +63,9 @@ export async function whoIs(env: DiscordEnv, origin: string, code: string): Prom
       signal,
     }).catch(() => undefined)
 
-    return typeof id === 'string' && /^\d{15,22}$/.test(id) && typeof username === 'string' ? { id, name: username } : null
+    return typeof id === 'string' && /^\d{15,22}$/.test(id) && typeof username === 'string'
+      ? { id, name: username, shown: plain(global_name) || username }
+      : null
   } catch {
     console.error('discord could not be reached for a sign-in')
 

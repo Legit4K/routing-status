@@ -14,6 +14,8 @@ The role is pinged once per class (Opus, Sonnet, ...) in 7 days, and once for cl
 
 Each computer checks in once an hour with `PUT /v1/connect?watch=auto` and is told whether it does the person's background checks. The first one that asks does, until `?watch=here` moves them or `?watch=all` lets each do its own. If that computer is silent for two hours, the others are told to take over; once it has signed out, the next one that asks takes its place.
 
+With `?profile=main` a place says which of a person's Claude accounts it uses. Repeats, the web's memory and the computer that does the checks are then kept per profile; the daily limit stays per person. A web key gets the profile of the place that made it. What belongs to a profile is deleted with the last place that uses it.
+
 ## Set up
 
 1. Create an application at [discord.com/developers](https://discord.com/developers/applications). Under OAuth2, add the redirect `https://<your worker>/connect/callback`, and put the client ID in `wrangler.jsonc`.

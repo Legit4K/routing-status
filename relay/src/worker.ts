@@ -111,14 +111,14 @@ async function report(request: Request, env: Env, origin: string): Promise<Respo
 
   const channel = channelOf(env)
   const connection = await connectionOf(request)
-  const user = connection === null ? null : await channel.userOf(connection)
+  const someone = connection === null ? null : await channel.whoHas(connection)
 
   // Never quietly turned into a report about nobody: the mod has to know.
-  if (connection !== null && user === null) {
+  if (connection !== null && someone === null) {
     return answer(401, { error: 'not connected' })
   }
 
-  const { isDelivered, posted, reason } = await channel.report(parsed, isOwner, user, origin)
+  const { isDelivered, posted, reason } = await channel.report(parsed, isOwner, someone, origin)
 
   return isDelivered ? answer(200, { posted, reason }) : answer(503, { error: 'try again later' })
 }
@@ -156,9 +156,16 @@ async function connect(request: Request, env: Env, url: URL): Promise<Response> 
   }
 
   if (request.method === 'PUT') {
-    const role = await channel.checkIn(connection, url.searchParams.get('watch'))
+    const profile = url.searchParams.get('profile')
 
-    return role === null ? answer(401, { error: 'not connected' }) : answer(200, { ...role })
+    // It is shown in the channel, so it is short and plain.
+    if (profile !== null && !/^[a-z0-9_-]{0,6}$/.test(profile)) {
+      return answer(400, { error: 'not a profile name' })
+    }
+
+    const place = await channel.checkIn(connection, url.searchParams.get('watch'), profile)
+
+    return place === null ? answer(401, { error: 'not connected' }) : answer(200, { ...place })
   }
 
   return request.method === 'GET' ? answer(200, { ...(await channel.stateOf(connection)) }) : answer(405, { error: 'not that' })
@@ -198,15 +205,15 @@ async function state(request: Request, env: Env): Promise<Response> {
   }
 
   const connection = await connectionOf(request)
-  const user = connection === null ? null : await channelOf(env).userOf(connection)
+  const someone = connection === null ? null : await channelOf(env).whoHas(connection)
 
   if (connection === null) {
     return answer(400, { error: 'no connection' })
   }
 
-  return user === null
+  return someone === null
     ? answer(401, { error: 'not connected' })
-    : answer(200, { routed: { ...(await channelOf(env).memoryOf(user)) } })
+    : answer(200, { routed: { ...(await channelOf(env).memoryOf(someone)) } })
 }
 
 /** The person's side: a page with the code, then Discord, then back here. */

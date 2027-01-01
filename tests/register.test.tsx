@@ -56,6 +56,9 @@ type World = {
   /** Which computer does the checks, as the relay says at each check-in, and what it was asked for. */
   watch?: string
   chosen: string[]
+  /** The profile of this place, as the relay knows it, and those its web key was given. */
+  profile?: string | undefined
+  webNames: string[]
   copied: string[]
   canCopy: boolean
   logs: string[]
@@ -82,6 +85,7 @@ const world = (over: Partial<World> = {}): World => ({
   web: {},
   webLooks: 0,
   chosen: [],
+  webNames: [],
   copied: [],
   canCopy: true,
   logs: [],
@@ -192,6 +196,8 @@ function engine(
       const connection = headers['x-connection']
 
       if (e.init?.method === 'PUT' && connection?.startsWith('web-')) {
+        w.webNames.push(...new URLSearchParams(query).getAll('profile'))
+
         return reply(w.keyWorks ? 200 : 401, '{}')
       }
 
@@ -204,7 +210,9 @@ function engine(
       if (e.init?.method === 'PUT') {
         w.present.push(connection!)
 
-        if (rest.env?.['CLAUDE_CODE_REMOTE'] === undefined ? query === '' : query !== '') {
+        const asks = new URLSearchParams(query)
+
+        if (asks.has('watch') !== (rest.env?.['CLAUDE_CODE_REMOTE'] === undefined)) {
           throw new Error('only a computer has a part in who does the checks')
         }
 
@@ -212,7 +220,11 @@ function engine(
           w.chosen.push(query)
         }
 
-        return w.presence === 0 ? { deny: 'unreachable' } : reply(w.presence, JSON.stringify({ watch: w.watch }))
+        if (w.presence === 200 && asks.has('profile')) {
+          w.profile = asks.get('profile') || undefined
+        }
+
+        return w.presence === 0 ? { deny: 'unreachable' } : reply(w.presence, JSON.stringify({ watch: w.watch, profile: w.profile }))
       }
 
       if (e.init?.method === 'DELETE') {
@@ -1350,4 +1362,69 @@ test('/routing watch on the web sends the person to their computer', async ($, o
   await clock.settle()
   expect(await run($, 'watch here')).toContain('Run this on the computer')
   expect(w.chosen).toEqual([])
+})
+
+// ---- profiles: one Discord, several Claude accounts
+
+test('/routing profile names the Claude account of this computer, and of its web key', async ($, on) => {
+  const w = world({ watch: 'here' })
+  const clock = engine(on, OPUS, live(), { ...HOME, store: { ...ANN, webKey: 'web-1' }, w })
+  await $.session.start(START)
+  await clock.settle()
+  expect(await run($, 'profile')).toContain('No profile name yet.')
+  expect(await run($, 'profile Main')).toContain('This Claude account is now "main"')
+  expect(w.chosen).toEqual(['watch=auto&profile=main'])
+  expect(w.webNames).toEqual(['main'])
+  expect(await run($, 'profile')).toContain('Profile: main.')
+  expect(await run($, '')).toContain('Discord: connected as @ann (main).')
+
+  expect(await run($, 'profile off')).toContain('no profile name any more')
+  expect(await run($, '')).toContain('Discord: connected as @ann.')
+  expect(w.webNames).toEqual(['main', ''])
+})
+
+test('/routing profile takes short, plain names, and says when it was not saved', async ($, on) => {
+  const w = world()
+  const clock = engine(on, OPUS, live(), { ...HOME, store: { ...HOME.store }, w })
+  await $.session.start(START)
+  await clock.settle()
+  for (const bad of ['toolong', 'a b', '<@1>', 'é']) {
+    expect(await run($, `profile ${bad}`)).toContain('1 to 6')
+  }
+  expect(w.chosen).toEqual([])
+  w.presence = 0
+  expect(await run($, 'profile main')).toContain('could not be reached')
+  expect(await run($, 'profile')).toContain('No profile name yet.')
+})
+
+test('/routing profile without a sign-in asks for one', async ($, on) => {
+  const w = world()
+  const clock = engine(on, OPUS, live(), { w, relayUrl: RELAY })
+  await $.session.start(START)
+  await clock.settle()
+  expect(await run($, 'profile main')).toContain('Run /routing setup first')
+})
+
+test('on the web the name belongs to the key: a new session hears it, and can change it', async ($, on) => {
+  const w = world({ profile: 'alt' })
+  const clock = engine(on, OPUS, live(), { ...THERE, w, env: KEYED })
+  await $.session.start(START)
+  await clock.settle()
+  expect(await run($, '')).toContain('Discord: connected as @ann (alt).')
+  expect(await run($, 'profile main')).toContain('This Claude account is now "main"')
+  expect(w.chosen).toEqual(['profile=main'])
+})
+
+test('signed out: the name goes with the sign-in', async ($, on) => {
+  const w = world({ profile: 'main' })
+  const clock = engine(on, OPUS, live(), { ...HOME, store: { ...ANN }, w })
+  await $.session.start(START)
+  await clock.settle()
+  expect(await run($, '')).toContain('@ann (main)')
+  await run($, 'disconnect')
+  await run($, 'setup')
+  w.state = 'connected'
+  w.profile = undefined
+  await clock.advance(3_000)
+  expect(await run($, '')).toContain('Discord: connected as @ann.')
 })

@@ -1,7 +1,8 @@
 import { DurableObject } from 'cloudflare:workers'
 
-import { decide, EMPTY, isAnyoneRouted, routedOnWeb } from './ledger.ts'
+import { decide, EMPTY, isAnyoneRouted, routedOnWeb, withProfiles } from './ledger.ts'
 import type { Ledger, Options, Recent, Report } from './ledger.ts'
+import type { Person } from './discord.ts'
 import { message } from './message.ts'
 import type { View } from './message.ts'
 
@@ -23,13 +24,16 @@ export type Outcome = { isDelivered: boolean; posted: boolean; reason: string }
 
 /** A sign-in under way: `name` once Discord has said who it is. */
 type Link = { code: string; token: string; until: number; name?: string }
-/** Who is signed in on one computer, and when it last said that it is still in use. */
-type Connection = { user: string; at: number; isWeb?: true }
+/** Who is signed in on one computer, and when it last said that it is still in use. `profile`: their name for the Claude account there. */
+type Connection = { user: string; at: number; isWeb?: true; profile?: string }
+export type Someone = Pick<Connection, 'user' | 'profile'>
+/** Who does the checks, by profile ('' without one): a place, or all. Before 2.7 a person had no profiles, and this was the place alone. */
+type Chosen = Record<string, string>
 /** Which of a person's computers does the checks, as one of them is told; `away`: another, but it is silent. */
 export type Watch = 'here' | 'elsewhere' | 'away' | 'all'
 const ALL = 'all'
 /** News about one variant: posted at `until`, for those who came after the last message. */
-type Gathering = { report: Report; users: string[]; until: number; images: string; tries: number }
+type Gathering = { report: Report; users: string[]; labels?: string[]; until: number; images: string; tries: number }
 
 const LINK_MS = 600_000
 const DAY_MS = 86_400_000
@@ -42,10 +46,12 @@ const WEB_KEYS = 5
 const BATCH = 128
 /** Discord takes 2000 characters, and each mention has about 23. */
 const MENTIONS = 80
+/** More names than this in one message say nothing any more. */
+const LABELS = 10
 const TRIES = 120
 
 /** What is kept about a person besides their places. */
-const aboutPerson = (user: string) => [`recent:${user}`, `watch:${user}`]
+const aboutPerson = (user: string) => [`name:${user}`, `recent:${user}`, `watch:${user}`]
 const letters = 'abcdefghijklmnopqrstuvwxyz234567'
 const random = (length: number) => [...crypto.getRandomValues(new Uint8Array(length))]
 
@@ -85,7 +91,7 @@ export class Channel extends DurableObject<ChannelEnv> {
     return link === undefined || link.name !== undefined ? null : link.code
   }
 
-  async closeLink(id: string, user: { id: string; name: string }): Promise<boolean> {
+  async closeLink(id: string, user: Person): Promise<boolean> {
     const link = await this.link(id)
 
     if (link === undefined || link.name !== undefined) {
@@ -95,6 +101,7 @@ export class Channel extends DurableObject<ChannelEnv> {
     await this.ctx.storage.put({
       [`link:${id}`]: { ...link, name: user.name } satisfies Link,
       [`user:${link.token}`]: { user: user.id, at: Date.now() } satisfies Connection,
+      [`name:${user.id}`]: user.shown,
     })
     await this.planSweep()
 
@@ -111,15 +118,16 @@ export class Channel extends DurableObject<ChannelEnv> {
   /** Another sign-in for the same person, to be used on the web; false when `token` is none itself. */
   async addWebKey(token: string, key: string): Promise<boolean> {
     return this.inTurn(async () => {
-      const user = await this.userOf(token)
+      const someone = await this.whoHas(token)
 
-      if (user === null) {
+      if (someone === null) {
         return false
       }
 
+      const { user } = someone
       const keys = (await this.placesOf(user)).filter(([, { isWeb }]) => isWeb === true).map(([place]) => place)
       await this.ctx.storage.delete(keys.slice(0, Math.max(0, keys.length - WEB_KEYS + 1)))
-      await this.ctx.storage.put(`user:${key}`, { user, at: Date.now(), isWeb: true } satisfies Connection)
+      await this.ctx.storage.put(`user:${key}`, { ...someone, at: Date.now(), isWeb: true } satisfies Connection)
       await this.planSweep()
 
       return true
@@ -128,7 +136,7 @@ export class Channel extends DurableObject<ChannelEnv> {
 
   /** `others`: in how many other places the same person is signed in. */
   async stateOf(token: string): Promise<{ state: 'pending' | 'connected' | 'expired'; name?: string; others?: number }> {
-    const user = await this.userOf(token)
+    const user = (await this.whoHas(token))?.user ?? null
     const others = user === null ? undefined : (await this.placesOf(user)).length - 1
     const id = await this.ctx.storage.get<string>(`wait:${token}`)
     const link = id === undefined ? undefined : await this.link(id)
@@ -138,17 +146,28 @@ export class Channel extends DurableObject<ChannelEnv> {
       : { state: link === undefined ? 'expired' : 'pending', ...(others !== undefined && { others }) }
   }
 
-  async userOf(token: string): Promise<string | null> {
-    return (await this.ctx.storage.get<Connection>(`user:${token}`))?.user ?? null
+  /** The person signed in with a token, and the profile they use there. */
+  async whoHas(token: string): Promise<Someone | null> {
+    const { user, profile } = (await this.ctx.storage.get<Connection>(`user:${token}`)) ?? {}
+
+    return user === undefined ? null : { user, ...(profile !== undefined && { profile }) }
+  }
+
+  /** A profile as alerts name it; undefined for someone who uses none. */
+  private async labelOf({ user, profile }: Someone): Promise<string | undefined> {
+    const name = profile === undefined ? undefined : await this.ctx.storage.get<string>(`name:${user}`)
+
+    return name === undefined ? profile : `${name} (${profile})`
   }
 
   /**
    * The computer is still in use; null when its sign-in is gone. One of a person's
    * computers does the checks for all: the first that asks, until they choose another
    * (`here`) or want each to do its own (`all`). `choice` is null for the web, and for
-   * mods from before 2.4.
+   * mods from before 2.4. `name`: the profile to use here from now on, '' for none; each
+   * profile has its own computer for the checks, since it is another Claude account.
    */
-  async checkIn(token: string, choice: string | null): Promise<{ watch?: Watch } | null> {
+  async checkIn(token: string, choice: string | null, name: string | null): Promise<{ watch?: Watch; profile?: string } | null> {
     return this.inTurn(async () => {
       const connection = await this.ctx.storage.get<Connection>(`user:${token}`)
 
@@ -157,26 +176,62 @@ export class Channel extends DurableObject<ChannelEnv> {
       }
 
       const now = Date.now()
-      await this.ctx.storage.put(`user:${token}`, { ...connection, at: now } satisfies Connection)
+      const { profile: old, ...rest } = connection
+      const profile = name === null ? old : name || undefined
+      const mine = profile === undefined ? {} : { profile }
+      await this.ctx.storage.put(`user:${token}`, { ...rest, ...mine, at: now } satisfies Connection)
       await this.planSweep()
 
-      if (choice === null || connection.isWeb === true) {
-        return {}
+      if (profile !== old) {
+        await this.tidy(connection.user, await this.placesOf(connection.user))
       }
 
-      const key = `watch:${connection.user}`
-      const before = choice === 'here' ? token : choice === 'all' ? ALL : await this.ctx.storage.get<string>(key)
+      if (choice === null || connection.isWeb === true) {
+        return mine
+      }
+
+      const all = await this.chosenBy(connection.user)
+      const before = choice === 'here' ? token : choice === 'all' ? ALL : all[profile ?? '']
       const there = before === undefined ? undefined : await this.ctx.storage.get<Connection>(`user:${before}`)
       // None yet, or it has signed out since.
       const chosen = before === ALL || there !== undefined ? before! : token
-      await this.ctx.storage.put(key, chosen)
+      await this.ctx.storage.put(`watch:${connection.user}`, { ...all, [profile ?? '']: chosen } satisfies Chosen)
 
       if (chosen === token || chosen === ALL) {
-        return { watch: chosen === ALL ? 'all' : 'here' }
+        return { ...mine, watch: chosen === ALL ? 'all' : 'here' }
       }
 
-      return { watch: now - there!.at >= (Number(this.env.AWAY_MS) || AWAY_MS) ? 'away' : 'elsewhere' }
+      return { ...mine, watch: now - there!.at >= (Number(this.env.AWAY_MS) || AWAY_MS) ? 'away' : 'elsewhere' }
     })
+  }
+
+  private async chosenBy(user: string): Promise<Chosen> {
+    const chosen = await this.ctx.storage.get<Chosen | string>(`watch:${user}`)
+
+    return typeof chosen === 'string' ? { '': chosen } : (chosen ?? {})
+  }
+
+  /** Forgets what was kept about the profiles a person has in no place any more; with no place at all, everything. */
+  private async tidy(user: string, places: readonly [string, Connection][]): Promise<void> {
+    if (places.length === 0) {
+      await this.ctx.storage.delete(aboutPerson(user))
+
+      return
+    }
+
+    const profiles = [...new Set(places.map(([, { profile }]) => profile))]
+    const recent = await this.ctx.storage.get<Recent>(`recent:${user}`)
+    const chosen = Object.entries(await this.chosenBy(user)).filter(([profile]) => profiles.includes(profile || undefined))
+    await this.ctx.storage.put({
+      [`watch:${user}`]: Object.fromEntries(chosen) satisfies Chosen,
+      ...(recent !== undefined && { [`recent:${user}`]: withProfiles(recent, profiles) }),
+    })
+  }
+
+  private async deleteAll(keys: readonly string[]): Promise<void> {
+    for (let i = 0; i < keys.length; i += BATCH) {
+      await this.ctx.storage.delete(keys.slice(i, i + BATCH))
+    }
   }
 
   /** Makes sure that unused sign-ins are looked for, once a day. */
@@ -201,11 +256,11 @@ export class Channel extends DurableObject<ChannelEnv> {
     const keep = Number(this.env.KEEP_MS) || KEEP_DAYS * DAY_MS
     const all = [...(await this.ctx.storage.list<Connection>({ prefix: 'user:' }))]
     const gone = all.filter(([, connection]) => now - connection.at >= keep)
-    const left = new Set(all.filter(([, connection]) => now - connection.at < keep).map(([, { user }]) => user))
-    const keys = gone.flatMap(([key, { user }]) => (left.has(user) ? [key] : [key, ...aboutPerson(user)]))
+    const left = all.filter(([, connection]) => now - connection.at < keep)
+    await this.deleteAll(gone.map(([key]) => key))
 
-    for (let i = 0; i < keys.length; i += BATCH) {
-      await this.ctx.storage.delete(keys.slice(i, i + BATCH))
+    for (const user of new Set(gone.map(([, connection]) => connection.user))) {
+      await this.tidy(user, left.filter(([, connection]) => connection.user === user))
     }
 
     if (gone.length === all.length) {
@@ -222,49 +277,45 @@ export class Channel extends DurableObject<ChannelEnv> {
 
   /** Forgets one place, or all of that person's. What is remembered about their alerts goes with the last one. */
   async disconnect(token: string, isAll: boolean): Promise<void> {
-    const user = await this.userOf(token)
+    const someone = await this.whoHas(token)
 
-    if (user === null) {
+    if (someone === null) {
       return
     }
 
-    const places = (await this.placesOf(user)).map(([place]) => place)
-    const gone = isAll ? places : [`user:${token}`]
-    const keys = gone.length === places.length ? [...gone, ...aboutPerson(user)] : gone
-
-    for (let i = 0; i < keys.length; i += BATCH) {
-      await this.ctx.storage.delete(keys.slice(i, i + BATCH))
-    }
+    const places = await this.placesOf(someone.user)
+    const left = places.filter(([place]) => !isAll && place !== `user:${token}`)
+    await this.deleteAll(places.filter(place => !left.includes(place)).map(([place]) => place))
+    await this.tidy(someone.user, left)
   }
 
   // ---- reports
 
-  report(report: Report, hasKey: boolean, user: string | null, images: string): Promise<Outcome> {
+  report(report: Report, hasKey: boolean, someone: Someone | null, images: string): Promise<Outcome> {
     return this.inTurn(async () => {
       // The owner's key and Discord account came together: from now on the account alone
       // says that it is the owner, where there is no key. Only Discord can vouch for it.
       const owner = await this.ctx.storage.get<string>('owner')
+      const user = someone?.user ?? null
 
       if (hasKey && user !== null && user !== owner) {
         await this.ctx.storage.put('owner', user)
       }
 
-      return this.handle(report, hasKey || (user !== null && user === owner), hasKey, user ?? undefined, images)
+      return this.handle(report, hasKey || (user !== null && user === owner), hasKey, someone ?? undefined, images)
     })
   }
 
-  /** The models this person is routed on, on the web, as last reported. */
-  async memoryOf(user: string): Promise<ReturnType<typeof routedOnWeb>> {
-    const isOwner = user === (await this.ctx.storage.get<string>('owner'))
-
-    return routedOnWeb(await this.ctx.storage.get<Recent>(`recent:${isOwner ? 'owner' : user}`))
+  /** The models this person is routed on with that profile, on the web, as last reported. */
+  async memoryOf({ user, profile }: Someone): Promise<ReturnType<typeof routedOnWeb>> {
+    return routedOnWeb(await this.ctx.storage.get<Recent>(`recent:${user}`), profile)
   }
 
   private async handle(
     report: Report,
     isOwner: boolean,
     hasKey: boolean,
-    user: string | undefined,
+    someone: Someone | undefined,
     images: string,
   ): Promise<Outcome> {
     const { PUBLIC_MODE, USER_CAP, ROLE_ID } = this.env
@@ -272,22 +323,24 @@ export class Channel extends DurableObject<ChannelEnv> {
       mode: PUBLIC_MODE === 'mention' || PUBLIC_MODE === 'post' ? PUBLIC_MODE : 'off',
       userCap: Number(USER_CAP) || 0,
     }
-    const key = `recent:${isOwner ? 'owner' : user}`
+    const user = someone?.user
+    const key = `recent:${user ?? 'owner'}`
     const before = (await this.ctx.storage.get<Ledger>('ledger')) ?? EMPTY
     const recent = isOwner || user !== undefined ? await this.ctx.storage.get<Recent>(key) : undefined
     const now = Date.now()
-    const sender = { isOwner, hasKey, ...(user !== undefined && { user }) }
+    const sender = { isOwner, hasKey, ...someone }
     const decision = decide(before, recent, report, now, sender, options)
     const { post, role, mention, reason, ledger, recent: after } = decision
 
     if (post) {
-      const isGathered = !isOwner && mention && (await this.gather(report, user!, images, now))
+      const label = someone === undefined ? undefined : await this.labelOf(someone)
+      const isGathered = !isOwner && mention && (await this.gather(report, user!, label, images, now))
 
       if (!isGathered) {
         const users = mention ? [user!] : []
         const isTest = report.event === 'test'
         const isNew = isTest || (decision.isFirst && !(await this.isStillRouted(report.model, now)))
-        const who = users.length > 0 ? undefined : isOwner ? 'Owner' : 'Member'
+        const who = users.length > 0 ? label : isOwner ? 'Owner' : 'Member'
 
         // Remembered only once Discord has it, so a failed post can be sent again.
         if (!(await this.post(report, { users, images, at: now, isTest, isNew, ...((role || isTest) && { role: ROLE_ID }), ...(who && { who }) }))) {
@@ -306,14 +359,9 @@ export class Channel extends DurableObject<ChannelEnv> {
   }
 
   private async isStillRouted(model: string, now: number): Promise<boolean> {
-    const owner = (await this.ctx.storage.get<string>('owner')) ?? ''
     const places = await this.ctx.storage.list<Connection>({ prefix: 'user:' })
     const recents = await this.ctx.storage.list<Recent>({ prefix: 'recent:' })
-    const people = [...recents].map(([key, recent]): [string, Recent] => {
-      const user = key.slice('recent:'.length)
-
-      return [user === 'owner' ? owner : user, recent]
-    })
+    const people = [...recents].map(([key, recent]): [string, Recent] => [key.slice('recent:'.length), recent])
 
     return isAnyoneRouted(people, places.values(), model, now)
   }
@@ -333,14 +381,15 @@ export class Channel extends DurableObject<ChannelEnv> {
     await this.wakeBy(until)
   }
 
-  private async gather(report: Report, user: string, images: string, now: number): Promise<boolean> {
+  private async gather(report: Report, user: string, label: string | undefined, images: string, now: number): Promise<boolean> {
     const open = await this.ctx.storage.get<Gathering>(this.nameOf(report))
 
     if (open === undefined) {
       return false
     }
 
-    await this.ctx.storage.put(this.nameOf(report), { ...open, images, users: [...new Set([...open.users, user])] })
+    const labels = [...(open.labels ?? []), ...(label === undefined ? [] : [label])]
+    await this.ctx.storage.put(this.nameOf(report), { ...open, images, users: [...new Set([...open.users, user])], labels })
     await this.wakeBy(Math.max(open.until, now))
 
     return true
@@ -371,9 +420,11 @@ export class Channel extends DurableObject<ChannelEnv> {
         }
 
         const [users, rest] = [open.users.slice(0, MENTIONS), open.users.slice(MENTIONS)]
-        const isPosted = await this.post(open.report, { users, images: open.images, at: now })
+        const { labels = [] } = open
+        const who = labels.length > 0 && labels.length <= LABELS ? labels.join(', ') : undefined
+        const isPosted = await this.post(open.report, { users, images: open.images, at: now, ...(who && { who }) })
         const until = Date.now() + this.gatherMs
-        const next: Gathering = isPosted ? { ...open, users: rest, until, tries: 0 } : { ...open, until, tries: open.tries + 1 }
+        const next: Gathering = isPosted ? { ...open, users: rest, labels: [], until, tries: 0 } : { ...open, until, tries: open.tries + 1 }
         await this.ctx.storage.put(key, next)
         wake.push(until)
       }

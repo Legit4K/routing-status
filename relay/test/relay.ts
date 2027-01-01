@@ -21,7 +21,7 @@ export type World = {
   calls: string[]
   answer: number
   /** Codes Discord gave out → whom they stand for. */
-  people: Record<string, { id: string; username: string }>
+  people: Record<string, { id: string; username: string; global_name?: string | null }>
   /** Discord's tokens that were given back. */
   revoked: string[]
   stop: () => void

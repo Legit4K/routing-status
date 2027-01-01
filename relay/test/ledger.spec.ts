@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { DAY, decide, EMPTY, isAnyoneRouted, parseReport, routedOnWeb } from '../src/ledger.ts'
+import { DAY, decide, EMPTY, isAnyoneRouted, parseReport, routedOnWeb, withProfiles } from '../src/ledger.ts'
 import type { Options, Recent, Report, Sender } from '../src/ledger.ts'
 
 const T0 = Date.UTC(2026, 11, 31, 12)
@@ -175,13 +175,39 @@ test('the owner on the web: the role is pinged, by the same 7-day rule, and the 
   assert.deepEqual(flips.map(r => r.startsWith('post')), [true, true, true, true, false, false])
 })
 
+test('two Claude accounts of one person are news apart, in the terminal and on the web', () => {
+  const [main, alt] = [{ ...ANN, profile: 'main' }, { ...ANN, profile: 'alt' }]
+  for (const there of [(r: Report) => r, web])
+    assert.deepEqual(
+      play([[0, there(on()), main], [0.1, there(on()), alt], [0.2, there(off()), alt], [0.3, there(on()), main], [0.4, there(off()), main], [0.5, there(off()), alt]]),
+      ['post+person', 'post+person', 'post+person', 'repeat', 'post+person', 'repeat'],
+    )
+  // One person all the same: their daily limit is for both.
+  const flips = play(Array.from({ length: 6 }, (_, i) => [i * MIN, on(String(i).repeat(16)), i % 2 ? main : alt]))
+  assert.deepEqual(flips.map(r => r.startsWith('post')), [true, true, true, true, false, false])
+})
+
+test('what is remembered about a profile is its own, and goes with it', () => {
+  const report = (recent: Recent | undefined, profile: string | undefined, r: Report) =>
+    decide(EMPTY, recent, r, T0, { ...ANN, ...(profile !== undefined && { profile }) }, OPTIONS).recent!
+  const all = report(report(report(undefined, 'main', web(on())), 'alt', web(on(B))), undefined, web(on(A, 'claude-fable-5-2')))
+  assert.deepEqual(routedOnWeb(all, 'main'), { 'claude-opus-5-5': { id: A, effort: 25, standard: 40 } })
+  assert.deepEqual(routedOnWeb(all, 'alt'), { 'claude-opus-5-5': { id: B, effort: 25, standard: 40 } })
+  assert.deepEqual(Object.keys(routedOnWeb(all, undefined)), ['claude-fable-5-2'])
+  const less = withProfiles(all, ['alt', undefined])
+  assert.deepEqual([routedOnWeb(less, 'main'), Object.keys(less.models).length, less.posts], [{}, 2, all.posts])
+  const heard = [{ user: '2', at: T0 }]
+  assert.equal(isAnyoneRouted([['2', withProfiles(all, ['alt'])]], heard, 'claude-opus-5-5', T0), true)
+  assert.equal(isAnyoneRouted([['2', withProfiles(all, [undefined])]], heard, 'claude-opus-5-5', T0), false)
+})
+
 test('what is remembered about the web says enough to carry on from', () => {
   const d = decide(EMPTY, undefined, web(on()), T0, ANN, OPTIONS)
-  assert.deepEqual(routedOnWeb(d.recent), { 'claude-opus-5-5': { id: A, effort: 25, standard: 40 } })
+  assert.deepEqual(routedOnWeb(d.recent, undefined), { 'claude-opus-5-5': { id: A, effort: 25, standard: 40 } })
   const e = decide(d.ledger, d.recent, web(off()), T0 + DAY, ANN, OPTIONS)
-  assert.deepEqual(routedOnWeb(e.recent), {})
-  assert.deepEqual(routedOnWeb(decide(EMPTY, undefined, on(), T0, ANN, OPTIONS).recent), {}) // the terminal is another matter
-  assert.deepEqual(routedOnWeb(undefined), {})
+  assert.deepEqual(routedOnWeb(e.recent, undefined), {})
+  assert.deepEqual(routedOnWeb(decide(EMPTY, undefined, on(), T0, ANN, OPTIONS).recent, undefined), {}) // the terminal is another matter
+  assert.deepEqual(routedOnWeb(undefined, undefined), {})
 })
 
 test('memory older than the window is dropped', () => {

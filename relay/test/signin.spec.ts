@@ -23,7 +23,7 @@ const open = async () => (await call(w, 'POST', '/v1/connect', from())).body as 
 const stateOf = async (token: string) => (await call(w, 'GET', '/v1/connect', { ...from(), 'x-connection': token })).body
 
 /** Goes through the pages as a browser does. */
-async function signIn(link: { url: string; code: string }, person: { id: string; username: string }) {
+async function signIn(link: { url: string; code: string }, person: { id: string; username: string; global_name?: string }) {
   const path = new URL(link.url).pathname
   const page = await call(w, 'GET', path, from())
   assert.equal(page.status, 200)
@@ -42,9 +42,9 @@ async function signIn(link: { url: string; code: string }, person: { id: string;
   return call(w, 'GET', `/connect/callback?code=${code}&state=${state}`, { ...from(), cookie: cookie.split(';')[0]! })
 }
 
-const connect = async (id: string, username: string) => {
+const connect = async (id: string, username: string, global_name?: string) => {
   const link = await open()
-  assert.equal((await signIn(link, { id, username })).status, 200)
+  assert.equal((await signIn(link, { id, username, ...(global_name !== undefined && { global_name }) })).status, 200)
   return link.token
 }
 const report = (token: string | undefined, over: object = {}, key?: string) =>
@@ -255,6 +255,61 @@ test('another computer can be chosen, or all of them', async () => {
   const again = await connect(CAT, 'cat')
   assert.equal(await watch(again), 'here')
   await leave(again)
+})
+
+/** Names the Claude account of a place; says what it is told. */
+const rename = (token: string, name: string, more = '') => call(w, 'PUT', `/v1/connect?profile=${name}${more}`, { ...from(), 'x-connection': token })
+const footer = () => w.posts.at(-1).embeds[0].footer?.text
+
+test('two Claude accounts of one person: their alerts are apart and say whose they are', async () => {
+  const [one, two] = [await connect(CAT, 'cat', 'The \u202eCat\n'), await connect(CAT, 'cat', 'The \u202eCat\n')]
+  const there = { id: '1212121212121212', model: 'claude-fable-5-2' }
+  await report(one, there)
+  assert.equal(footer(), 'Effort 25 at xhigh · normally 40') // no name, no change
+  assert.deepEqual((await rename(one, 'main', '&watch=auto')).body, { watch: 'here', profile: 'main' })
+  assert.deepEqual((await rename(two, 'alt', '&watch=auto')).body, { watch: 'here', profile: 'alt' }) // each has its own
+  assert.deepEqual((await call(w, 'PUT', '/v1/connect?watch=auto', { ...from(), 'x-connection': two })).body, { watch: 'here', profile: 'alt' })
+  await wait(GATHER * 1.4)
+  assert.equal((await report(one, there)).body.posted, true)
+  assert.equal(footer(), 'The Cat (main) · Effort 25 at xhigh · normally 40')
+  await wait(GATHER * 1.4)
+  assert.equal((await report(two, there)).body.posted, true)
+  assert.equal(footer(), 'The Cat (alt) · Effort 25 at xhigh · normally 40')
+  await report(two, { ...there, event: 'standard' })
+  assert.equal(footer(), 'The Cat (alt)')
+  assert.equal((await report(one, there)).body.reason, 'repeat')
+  // A key for the web belongs to the account of the place that made it.
+  const web = (await webKey(two)).body.token
+  await report(web, { ...there, surface: 'web' })
+  assert.equal(footer(), 'The Cat (alt) · Effort 25 at xhigh · normally 40')
+  assert.deepEqual([Object.keys((await memory(web)).routed), Object.keys((await memory(one)).routed)], [['claude-fable-5-2'], []])
+  // Gone with the last place that has it, and with the name taken back.
+  await leave(two)
+  assert.deepEqual(Object.keys((await memory(web)).routed), ['claude-fable-5-2'])
+  assert.deepEqual((await rename(web, '')).body, {})
+  assert.deepEqual((await rename(web, 'alt')).body, { profile: 'alt' })
+  assert.deepEqual((await memory(web)).routed, {})
+  await leave(one, true)
+})
+
+test('people with the same news share a message that says who has which account', async () => {
+  const [ann, cat, ben] = [await connect(ANN, 'ann', 'Ann'), await connect(CAT, 'cat'), await connect(BEN, 'ben')]
+  await rename(cat, 'work')
+  const there = { id: '3434343434343434', model: 'claude-sonnet-5-5' }
+  await report(ann, there)
+  await report(cat, there)
+  await report(ben, there)
+  await wait(GATHER * 1.6)
+  assert.equal(said().at(-1), `<@${CAT}> <@${BEN}>`)
+  assert.equal(footer(), 'cat (work) · Effort 25 at xhigh · normally 40')
+  for (const token of [ann, cat, ben]) await leave(token, true)
+})
+
+test('a profile name is short and plain, or refused', async () => {
+  const token = await connect(CAT, 'cat')
+  for (const bad of ['toolong', 'a b', '%3C%40%3E', 'MAIN', 'a:b']) assert.equal((await rename(token, bad)).status, 400, bad)
+  assert.equal((await rename('f'.repeat(64), 'main')).status, 401)
+  await leave(token)
 })
 
 test('disconnected: the token is worth nothing, and the mod is told instead of posting namelessly', async () => {

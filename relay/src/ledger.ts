@@ -17,8 +17,8 @@ export type Report = Facts & {
   surface?: 'web'
 }
 
-/** Who sent it: the owner, someone signed in with Discord (`user`, their ID), or neither, which is never posted. `hasKey`: the owner's own key came along. */
-export type Sender = { isOwner: boolean; hasKey?: boolean; user?: string }
+/** Who sent it: the owner, someone signed in with Discord (`user`, their ID), or neither, which is never posted. `hasKey`: the owner's own key came along. `profile`: which of their Claude accounts it is about, when they named it. */
+export type Sender = { isOwner: boolean; hasKey?: boolean; user?: string; profile?: string }
 
 export type Options = {
   /** What others than the owner get: posts that mention them, posts alone, or nothing. */
@@ -39,20 +39,42 @@ export type Ledger = {
 /** What versions before 2.5 left behind: "class/routing ID" → when a routing to it was last reported. */
 type Stored = Omit<Ledger, 'active'> & { active?: Ledger['active']; variants?: Record<string, number> }
 
-/** The last news about one person, by model. */
+/** The last news about one person, by place. */
 type News = { news: string; at: number; facts?: { id: string; effort: number; standard: number } }
 export type Recent = { models: Record<string, News>; day: number; posts: number }
 
 const WEB = 'web/'
 
-/** Which models a person is routed on, on the web, as last reported. A session there starts without a memory of its own. */
-export function routedOnWeb(recent: Recent | undefined): Record<string, { id: string; effort: number; standard: number }> {
+/** News is kept apart for each of a person's profiles, and there for the web: "main:web/claude-opus-5-6". */
+const placeOf = (profile: string | undefined, isWeb: boolean, model: string) =>
+  `${profile === undefined ? '' : `${profile}:`}${isWeb ? WEB : ''}${model}`
+const splitPlace = (place: string): [profile: string | undefined, rest: string] => {
+  const at = place.indexOf(':')
+
+  return at < 0 ? [undefined, place] : [place.slice(0, at), place.slice(at + 1)]
+}
+
+/** Which models a person is routed on with one profile, on the web, as last reported. A session there starts without a memory of its own. */
+export function routedOnWeb(
+  recent: Recent | undefined,
+  profile: string | undefined,
+): Record<string, { id: string; effort: number; standard: number }> {
   return Object.fromEntries(
-    Object.entries(recent?.models ?? {}).flatMap(([model, { news, facts }]) =>
-      model.startsWith(WEB) && news.startsWith('routed ') && facts !== undefined ? [[model.slice(WEB.length), facts]] : [],
-    ),
+    Object.entries(recent?.models ?? {}).flatMap(([place, { news, facts }]) => {
+      const [whose, rest] = splitPlace(place)
+
+      return whose === profile && rest.startsWith(WEB) && news.startsWith('routed ') && facts !== undefined
+        ? [[rest.slice(WEB.length), facts]]
+        : []
+    }),
   )
 }
+
+/** What is left to remember when a person uses these profiles alone. */
+export const withProfiles = (recent: Recent, profiles: readonly (string | undefined)[]): Recent => ({
+  ...recent,
+  models: Object.fromEntries(Object.entries(recent.models ?? {}).filter(([place]) => profiles.includes(splitPlace(place)[0]))),
+})
 
 /**
  * Whether someone is still routed on a model, in the terminal or on the web, perhaps for
@@ -69,7 +91,10 @@ export function isAnyoneRouted(
 
   return [...people].some(
     ([user, { models }]) =>
-      here.has(user) && [model, `${WEB}${model}`].some(place => models?.[place]?.news.startsWith('routed ') === true),
+      here.has(user) &&
+      Object.entries(models ?? {}).some(
+        ([place, { news }]) => news.startsWith('routed ') && [model, `${WEB}${model}`].includes(splitPlace(place)[1]),
+      ),
   )
 }
 
@@ -103,7 +128,7 @@ export function decide(
   recent: Recent | undefined,
   report: Report,
   now: number,
-  { isOwner, hasKey = false, user }: Sender,
+  { isOwner, hasKey = false, user, profile }: Sender,
   { mode, userCap }: Options,
 ): Decision {
   const day = Math.floor(now / DAY)
@@ -130,7 +155,7 @@ export function decide(
   const isRouted = report.event === 'routed'
   const family = parseModel(report.model)?.family ?? report.model
   const news = `${report.event} ${report.id}`
-  const place = `${report.surface === 'web' ? WEB : ''}${report.model}`
+  const place = placeOf(profile, report.surface === 'web', report.model)
   const last = recent?.models?.[place]
   const posts = recent?.day === day ? recent.posts : 0
 

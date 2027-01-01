@@ -65,7 +65,7 @@ export type View = {
   /** The role to ping, and the people the alert is about; both go above the embed. */
   role?: string
   users: string[]
-  /** Who it is about, in words, when nobody is mentioned. */
+  /** Who it is about, in words: when nobody is mentioned, or to say which Claude account it is. */
   who?: string
   at: number
   images: string
