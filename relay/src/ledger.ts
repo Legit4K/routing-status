@@ -37,8 +37,8 @@ export type Ledger = {
   today: { day: number; posts: number }
   /** When the role was last pinged. */
   role?: number
-  /** class → when someone was last de-routed in it, and so routed until then. */
-  ended?: Record<string, number>
+  /** class → when someone signed in was last routed or de-routed in it. Absent before 2.5. */
+  active?: Record<string, number>
 }
 
 /** The last news about one person, by model. */
@@ -77,7 +77,7 @@ export function isAnyoneRouted(
 
 export type Decision = {
   post: boolean
-  /** A routing in a class where nobody reported one, or the end of one, for 7 days. */
+  /** Routed in a class where nobody signed in was for 7 days. Without a sign-in, a report could be made up by anyone. */
   isFirst: boolean
   /** Whether to ping the role, and the person it is about. */
   role: boolean
@@ -91,6 +91,14 @@ export const EMPTY: Ledger = { variants: {}, classes: {}, today: { day: 0, posts
 
 const within = (times: Record<string, number>, now: number) =>
   Object.fromEntries(Object.entries(times).filter(([, at]) => now - at < WINDOW))
+
+/** class → when a routing in it was last reported. */
+const classesOf = (variants: Ledger['variants']): Record<string, number> =>
+  Object.entries(variants).reduce<Record<string, number>>((classes, [variant, at]) => {
+    const family = variant.split('/')[0]!
+
+    return { ...classes, [family]: Math.max(at, classes[family] ?? 0) }
+  }, {})
 
 export function decide(
   before: Ledger,
@@ -106,7 +114,7 @@ export function decide(
     classes: within(before.classes, now),
     today: before.today.day === day ? before.today : { day, posts: 0 },
     ...(before.role !== undefined && { role: before.role }),
-    ended: within(before.ended ?? {}, now),
+    active: within(before.active ?? classesOf(before.variants), now),
   }
   const skip = (reason: string): Decision => ({ post: false, isFirst: false, role: false, mention: false, reason, ledger })
 
@@ -121,13 +129,7 @@ export function decide(
   const isRouted = report.event === 'routed'
   const family = parseModel(report.model)?.family ?? report.model
   const variant = `${family}/${report.id}`
-  const seen: Ledger = isRouted
-    ? { ...ledger, variants: { ...ledger.variants, [variant]: now } }
-    : { ...ledger, ended: { ...ledger.ended, [family]: now } }
-  const isFirst =
-    isRouted &&
-    !(family in ledger.ended!) &&
-    !Object.keys(ledger.variants).some(known => known.startsWith(`${family}/`))
+  const seen: Ledger = isRouted ? { ...ledger, variants: { ...ledger.variants, [variant]: now } } : ledger
 
   if (isOwner || user !== undefined) {
     const news = `${report.event} ${report.id}`
@@ -151,12 +153,13 @@ export function decide(
 
     return {
       post: true,
-      isFirst,
+      isFirst: isRouted && !(family in ledger.active!),
       role,
       mention: user !== undefined && (isOwner || mode === 'mention'),
       reason: isOwner ? 'owner' : 'signed-in',
       ledger: {
         ...seen,
+        active: { ...ledger.active, [family]: now },
         ...(isOwnRouting && { classes: { ...ledger.classes, [family]: now } }),
         ...(role && { role: now }),
       },
@@ -186,7 +189,6 @@ export function decide(
   return {
     ...skip('new-variant'),
     post: true,
-    isFirst,
     ledger: { ...seen, today: { day, posts: ledger.today.posts + 1 } },
   }
 }

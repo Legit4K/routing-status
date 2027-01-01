@@ -44,7 +44,7 @@ test('Discord down: the report fails, and the retry still posts', async () => {
   assert.deepEqual((await send(REPORT)).body, { posted: true, reason: 'new-variant' })
   assert.equal(w.posts.length, 1)
   assert.equal('content' in w.posts[0], false) // nobody to ping
-  assert.equal(w.posts[0].embeds[0].title, 'A new model has entered testing!') // the first of its class, also after a failed try
+  assert.equal('title' in w.posts[0].embeds[0], false)
   assert.equal(w.posts[0].embeds[0].footer.text, 'Public user · Effort 25 at xhigh · normally 40')
   const { pathname } = new URL(w.posts[0].embeds[0].image.url)
   const minute = Number(/^\/routed\/opus-5-5\/aaaaaaaa\/(\d{8})\.png$/.exec(pathname)?.[1])
@@ -57,7 +57,7 @@ test('the same variant: skipped for the public, posted for the owner with the ro
   assert.deepEqual((await send(REPORT)).body, { posted: false, reason: 'recent-variant' })
   assert.equal((await send(REPORT, KEY)).body.posted, true)
   assert.equal(w.posts.at(-1).content, `<@&${ROLE}> ${EYES}`)
-  assert.equal('title' in w.posts.at(-1).embeds[0], false)
+  assert.equal(w.posts.at(-1).embeds[0].title, 'A new model has entered testing!') // the public one before did not use it up
   assert.match(w.posts.at(-1).embeds[0].footer.text, /^Owner · Effort /)
 })
 

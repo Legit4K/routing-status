@@ -49,12 +49,22 @@ function firsts(steps: [day: number, Report, Sender][]): boolean[] {
   })
 }
 
-test('the first routing of a class is the one after 7 days without any, for anyone and on any surface', () => {
+test('the first routing of a class is the one after 7 days without any, for anyone signed in and on any surface', () => {
   const sonnet = on(B, 'claude-sonnet-5-6')
-  assert.deepEqual(firsts([[0, on(), NOBODY], [0, on(), ANN], [1, on(B), OWNER], [1, sonnet, BEN], [2, web(sonnet), OWNER]]), [
+  assert.deepEqual(firsts([[0, on(), BEN], [0, on(), ANN], [1, on(B), OWNER], [1, sonnet, BEN], [2, web(sonnet), OWNER]]), [
     true, false, false, true, false,
   ])
   assert.deepEqual(firsts([[0, on(), ANN], [6, on(B), BEN], [12, on(), OWNER], [19.1, on(B), OWNER]]), [true, false, false, true])
+})
+
+test('someone who is not signed in can neither be the first nor use it up, since anyone can send such a report', () => {
+  assert.deepEqual(firsts([[0, on(), NOBODY], [1, on(), ANN], [2, on(B), NOBODY], [7.5, on(B), NOBODY], [8.1, on(B), ANN]]), [
+    false, true, false, false, true,
+  ])
+  // Nor does what version 2.4 remembered, where it did not say who it was about, make a class new.
+  const { active: _, ...old } = decide(EMPTY, undefined, on(), T0, ANN, OPTIONS).ledger
+  assert.equal(decide(old, undefined, on(B), T0 + DAY, BEN, OPTIONS).isFirst, false)
+  assert.equal(decide(old, undefined, on(B), T0 + 8 * DAY, BEN, OPTIONS).isFirst, true)
 })
 
 test('a class was routed until the last one was de-routed, and a de-routing or a test is never the first', () => {
