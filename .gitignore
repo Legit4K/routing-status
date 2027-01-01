@@ -4,3 +4,4 @@ node_modules
 .claude-plugin/types/
 private/
 relay/public/
+*.log
