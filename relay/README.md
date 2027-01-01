@@ -8,6 +8,8 @@ A Cloudflare Worker that posts to the one Discord channel. It keeps the webhook 
 | Signed in | That person | Every time, up to `USER_CAP` a day |
 | Not signed in | Nobody | Routed only, once per variant in 7 days, up to `DAILY_CAP` a day |
 
+The first routing of a class after 7 days in which nobody was routed in it has the title "A new model has entered testing!".
+
 The role is pinged once per class (Opus, Sonnet, ...) in 7 days, and once for classes routed within 10 minutes of each other. People with the same news within a minute share a message. The same news about the same person is posted once, however many of their computers report it. Claude Code on the web is news of its own. Its sessions forget everything, so the relay remembers what they last reported (`GET /v1/state`). The terminal asks for it too, when it sees a routing ID come or go on the web.
 
 Each computer checks in once an hour with `PUT /v1/connect?watch=auto` and is told whether it does the person's background checks. The first one that asks does, until `?watch=here` moves them or `?watch=all` lets each do its own. If that computer is silent for two hours, the others are told to take over; once it has signed out, the next one that asks takes its place.

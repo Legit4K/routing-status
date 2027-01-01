@@ -8,8 +8,12 @@ const ROSE = 0xf43f5e
 /** The server's own animated emoji, after the mentions. */
 const EYES = '<a:EYES:1552856444821311578>'
 
+/** Above the first routing of a class in a while. */
+const NEW_MODEL = 'A new model has entered testing!'
+
 export type Embed = {
   title?: string
+  description?: string
   color: number
   image?: { url: string }
   footer?: { text: string }
@@ -18,7 +22,7 @@ export type Embed = {
 /** The part of a routing ID that is short enough to say. */
 export const shortId = (id: string) => id.slice(0, 8)
 
-/** What an alert says. The picture carries it; without one, it is the message's title. */
+/** What an alert says. The picture carries it; without one, the message's own text. */
 export function headline({ event, model, id }: Pick<Alert, 'event' | 'model' | 'id'>): string {
   const name = parseModel(model)?.name ?? model
 
@@ -64,11 +68,13 @@ export type View = {
   images: string
   /** It is about Claude Code on the web. */
   isWeb?: boolean
-  /** Looks like the real thing, but the role is only shown, not notified. */
+  /** Nobody was routed in this class for a while. */
+  isNew?: boolean
+  /** Looks like the real thing with all its parts, but the role is only shown, not notified. */
   isTest?: boolean
 }
 
-export function message(alert: Alert, { role, users, who, at, images, isWeb = false, isTest = false }: View) {
+export function message(alert: Alert, { role, users, who, at, images, isWeb = false, isTest = false, isNew = isTest }: View) {
   const { event, effort, standard } = alert
   const picture = imagePath(alert, at)
   const below = [
@@ -78,7 +84,10 @@ export function message(alert: Alert, { role, users, who, at, images, isWeb = fa
     ...(event === 'routed' ? [`Effort ${effort} at xhigh`, `normally ${standard}`] : []),
   ]
   const card: Embed = {
-    ...(picture === null ? { title: headline(alert) } : { image: { url: `${images}/${picture}` } }),
+    ...(isNew && { title: NEW_MODEL }),
+    ...(picture !== null
+      ? { image: { url: `${images}/${picture}` } }
+      : isNew ? { description: headline(alert) } : { title: headline(alert) }),
     color: event === 'routed' ? EMERALD : ROSE,
     // Discord draws the footer right below the picture.
     ...(below.length > 0 && { footer: { text: below.join(' · ') } }),

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { DAY, decide, EMPTY, parseReport, routedOnWeb } from '../src/ledger.ts'
+import { DAY, decide, EMPTY, isAnyoneRouted, parseReport, routedOnWeb } from '../src/ledger.ts'
 import type { Options, Recent, Report, Sender } from '../src/ledger.ts'
 
 const T0 = Date.UTC(2026, 11, 31, 12)
@@ -10,6 +10,7 @@ const A = 'aaaaaaaaaaaaaaaa'
 const B = 'bbbbbbbbbbbbbbbb'
 const on = (id = A, model = 'claude-opus-5-5'): Report => ({ event: 'routed', model, id, effort: 25, standard: 40 })
 const off = (id = A): Report => ({ ...on(id), event: 'standard' })
+const web = (report: Report): Report => ({ ...report, surface: 'web' })
 const OWNER: Sender = { isOwner: true, hasKey: true, user: '1' }
 const ANN: Sender = { isOwner: false, user: '2' }
 const BEN: Sender = { isOwner: false, user: '3' }
@@ -33,6 +34,47 @@ test('the role is for the owner alone: pinged with them when routed, never when 
   assert.deepEqual(play([[0, on(), ANN], [0, on(), OWNER], [1, off(), OWNER]]), [
     'post+person', 'post+role+person', 'post+person',
   ])
+})
+
+/** Which of the reports are the first routing of their class in a while, whoever it is about. */
+function firsts(steps: [day: number, Report, Sender][]): boolean[] {
+  let ledger = EMPTY
+  const recent: Record<string, Recent | undefined> = {}
+  return steps.map(([at, report, who]) => {
+    const key = who.user ?? '-'
+    const d = decide(ledger, recent[key], report, T0 + at * DAY, who, OPTIONS)
+    ledger = d.ledger
+    if (d.recent) recent[key] = d.recent
+    return d.isFirst
+  })
+}
+
+test('the first routing of a class is the one after 7 days without any, for anyone and on any surface', () => {
+  const sonnet = on(B, 'claude-sonnet-5-6')
+  assert.deepEqual(firsts([[0, on(), NOBODY], [0, on(), ANN], [1, on(B), OWNER], [1, sonnet, BEN], [2, web(sonnet), OWNER]]), [
+    true, false, false, true, false,
+  ])
+  assert.deepEqual(firsts([[0, on(), ANN], [6, on(B), BEN], [12, on(), OWNER], [19.1, on(B), OWNER]]), [true, false, false, true])
+})
+
+test('a class was routed until the last one was de-routed, and a de-routing or a test is never the first', () => {
+  const check: Report = { ...on(), event: 'test' }
+  assert.deepEqual(firsts([[0, check, OWNER], [0, on(), ANN], [20, off(), ANN], [26, on(B), BEN], [40, off(B), BEN]]), [
+    false, true, false, false, false,
+  ])
+  assert.deepEqual(firsts([[0, on(), ANN], [20, off(), ANN], [27.1, on(B), BEN]]), [true, false, true])
+})
+
+test('someone still routed since long ago counts, in the terminal or on the web, while they are around', () => {
+  const after = (...reports: Report[]) => reports.reduce<Recent>((r, x) => decide(EMPTY, r, x, T0, ANN, OPTIONS).recent!, { models: {}, day: 0, posts: 0 })
+  const still = (recent: Recent, at = 20, user = '2') =>
+    isAnyoneRouted([['2', recent]], [{ user, at: T0 + at * DAY }, { user: '2', at: T0 }], 'claude-opus-5-5', T0 + 21 * DAY)
+  assert.equal(still(after(on())), true)
+  assert.equal(still(after(web(on()))), true)
+  assert.equal(still(after(on(), off())), false)
+  assert.equal(still(after(on(A, 'claude-opus-5-6'))), false) // another version of the class
+  assert.equal(still(after(on()), 13), false) // not heard of for more than 7 days
+  assert.equal(still(after(on()), 20, '3'), false) // that was somebody else
 })
 
 test('the role rests for 7 days per class, counting only the owner’s own routings', () => {
@@ -107,8 +149,6 @@ test('what version 2.0 remembered about a person is no obstacle', () => {
   const old = { news: 'routed claude-opus-5-5 x', at: T0, day: Math.floor(T0 / DAY), posts: 1 } as unknown as Recent
   assert.equal(decide(EMPTY, old, on(), T0, ANN, OPTIONS).post, true)
 })
-
-const web = (report: Report): Report => ({ ...report, surface: 'web' })
 
 test('the web is news of its own, and only for people who are signed in', () => {
   assert.deepEqual(play([[0, on(), ANN], [0, web(on()), ANN], [0, web(on()), NOBODY]]), ['post+person', 'post+person', 'not-signed-in'])

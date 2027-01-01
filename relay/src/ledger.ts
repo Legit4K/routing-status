@@ -37,6 +37,8 @@ export type Ledger = {
   today: { day: number; posts: number }
   /** When the role was last pinged. */
   role?: number
+  /** class → when someone was last de-routed in it, and so routed until then. */
+  ended?: Record<string, number>
 }
 
 /** The last news about one person, by model. */
@@ -54,8 +56,29 @@ export function routedOnWeb(recent: Recent | undefined): Record<string, { id: st
   )
 }
 
+/**
+ * Whether someone is still routed on a model, in the terminal or on the web, perhaps for
+ * longer than the ledger remembers. Whoever was not heard of for 7 days says nothing
+ * about it. `heard`: when each person was, with an entry for each of their computers.
+ */
+export function isAnyoneRouted(
+  people: Iterable<[user: string, recent: Recent]>,
+  heard: Iterable<{ user: string; at: number }>,
+  model: string,
+  now: number,
+): boolean {
+  const here = new Set([...heard].filter(({ at }) => now - at < WINDOW).map(({ user }) => user))
+
+  return [...people].some(
+    ([user, { models }]) =>
+      here.has(user) && [model, `${WEB}${model}`].some(place => models?.[place]?.news.startsWith('routed ') === true),
+  )
+}
+
 export type Decision = {
   post: boolean
+  /** A routing in a class where nobody reported one, or the end of one, for 7 days. */
+  isFirst: boolean
   /** Whether to ping the role, and the person it is about. */
   role: boolean
   mention: boolean
@@ -83,8 +106,9 @@ export function decide(
     classes: within(before.classes, now),
     today: before.today.day === day ? before.today : { day, posts: 0 },
     ...(before.role !== undefined && { role: before.role }),
+    ended: within(before.ended ?? {}, now),
   }
-  const skip = (reason: string): Decision => ({ post: false, role: false, mention: false, reason, ledger })
+  const skip = (reason: string): Decision => ({ post: false, isFirst: false, role: false, mention: false, reason, ledger })
 
   if (report.event === 'test') {
     return isOwner ? { ...skip('owner'), post: true, mention: user !== undefined } : skip('owner-only')
@@ -97,7 +121,13 @@ export function decide(
   const isRouted = report.event === 'routed'
   const family = parseModel(report.model)?.family ?? report.model
   const variant = `${family}/${report.id}`
-  const seen: Ledger = isRouted ? { ...ledger, variants: { ...ledger.variants, [variant]: now } } : ledger
+  const seen: Ledger = isRouted
+    ? { ...ledger, variants: { ...ledger.variants, [variant]: now } }
+    : { ...ledger, ended: { ...ledger.ended, [family]: now } }
+  const isFirst =
+    isRouted &&
+    !(family in ledger.ended!) &&
+    !Object.keys(ledger.variants).some(known => known.startsWith(`${family}/`))
 
   if (isOwner || user !== undefined) {
     const news = `${report.event} ${report.id}`
@@ -121,6 +151,7 @@ export function decide(
 
     return {
       post: true,
+      isFirst,
       role,
       mention: user !== undefined && (isOwner || mode === 'mention'),
       reason: isOwner ? 'owner' : 'signed-in',
@@ -155,6 +186,7 @@ export function decide(
   return {
     ...skip('new-variant'),
     post: true,
+    isFirst,
     ledger: { ...seen, today: { day, posts: ledger.today.posts + 1 } },
   }
 }

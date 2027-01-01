@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 
-import { decide, EMPTY, routedOnWeb } from './ledger.ts'
+import { decide, EMPTY, isAnyoneRouted, routedOnWeb } from './ledger.ts'
 import type { Ledger, Options, Recent, Report } from './ledger.ts'
 import { message } from './message.ts'
 import type { View } from './message.ts'
@@ -279,7 +279,8 @@ export class Channel extends DurableObject<ChannelEnv> {
     const recent = isOwner || user !== undefined ? await this.ctx.storage.get<Recent>(key) : undefined
     const now = Date.now()
     const sender = { isOwner, hasKey, ...(user !== undefined && { user }) }
-    const { post, role, mention, reason, ledger, recent: after } = decide(before, recent, report, now, sender, options)
+    const decision = decide(before, recent, report, now, sender, options)
+    const { post, role, mention, reason, ledger, recent: after } = decision
 
     if (post) {
       const isGathered = !isOwner && mention && (await this.gather(report, user!, images, now))
@@ -287,10 +288,11 @@ export class Channel extends DurableObject<ChannelEnv> {
       if (!isGathered) {
         const users = mention ? [user!] : []
         const isTest = report.event === 'test'
+        const isNew = isTest || (decision.isFirst && !(await this.isStillRouted(report.model, now)))
         const who = users.length > 0 ? undefined : isOwner ? 'Owner' : 'Public user'
 
         // Remembered only once Discord has it, so a failed post can be sent again.
-        if (!(await this.post(report, { users, images, at: now, isTest, ...((role || isTest) && { role: ROLE_ID }), ...(who && { who }) }))) {
+        if (!(await this.post(report, { users, images, at: now, isTest, isNew, ...((role || isTest) && { role: ROLE_ID }), ...(who && { who }) }))) {
           return { isDelivered: false, posted: false, reason: 'discord' }
         }
 
@@ -303,6 +305,19 @@ export class Channel extends DurableObject<ChannelEnv> {
     await this.ctx.storage.put({ ledger, ...(after !== undefined && { [key]: after }) })
 
     return { isDelivered: true, posted: post, reason }
+  }
+
+  private async isStillRouted(model: string, now: number): Promise<boolean> {
+    const owner = (await this.ctx.storage.get<string>('owner')) ?? ''
+    const places = await this.ctx.storage.list<Connection>({ prefix: 'user:' })
+    const recents = await this.ctx.storage.list<Recent>({ prefix: 'recent:' })
+    const people = [...recents].map(([key, recent]): [string, Recent] => {
+      const user = key.slice('recent:'.length)
+
+      return [user === 'owner' ? owner : user, recent]
+    })
+
+    return isAnyoneRouted(people, places.values(), model, now)
   }
 
   // ---- one message for people with the same news. The first is told at once; whoever

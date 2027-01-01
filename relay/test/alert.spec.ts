@@ -45,7 +45,14 @@ test('a test looks like the real thing, says so below, and lets only the owner b
   assert.equal(m.content, real.content) // the role is shown…
   assert.deepEqual(m.allowed_mentions, { parse: [], roles: [], users: ['1'] }) // …but not notified
   const footer = { text: 'Test · Effort 25 at xhigh · normally 40' }
-  assert.deepEqual(m.embeds, [{ ...real.embeds[0], footer }])
+  assert.deepEqual(m.embeds, [{ title: 'A new model has entered testing!', ...real.embeds[0], footer }])
+})
+
+test('the first routing in a while has a title above its picture', () => {
+  const [card] = message({ event: 'routed', ...FACTS }, { ...VIEW, users: ['1'], isNew: true }).embeds
+  assert.equal(card!.title, 'A new model has entered testing!')
+  assert.ok(card!.image)
+  assert.equal('description' in card!, false)
 })
 
 test('de-routed: the people it is about, in rose', () => {
@@ -73,6 +80,8 @@ test('with no picture for the model, the headline is the title', () => {
   const [card] = message(later, VIEW).embeds
   assert.equal('image' in card!, false)
   assert.equal(card!.title, 'Newname 9.1 is routing to faeb107f')
+  const [first] = message(later, { ...VIEW, isNew: true }).embeds
+  assert.deepEqual([first!.title, first!.description], ['A new model has entered testing!', 'Newname 9.1 is routing to faeb107f'])
   assert.equal(headline({ ...later, event: 'standard' }), 'Newname 9.1 has been de-routed')
   assert.equal(imagePath({ ...FACTS, event: 'routed', model: 'claude-3-5-sonnet-20241022' }, AT), null)
   // Only the digits of a hex ID can be stamped into a picture.
