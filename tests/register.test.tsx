@@ -8,7 +8,7 @@ const CONFIG = JSON.stringify({
   clientDataCacheSlots: {
     a: { at: 1, model: 'claude-opus-5-5', org: ORG, data: { atis: 'old0000000000000' } },
     b: { at: 3, model: 'claude-opus-5-5', org: ORG, data: { cedar_basin: 'x' } },
-    c: { at: 2, model: 'claude-sonnet-5-5', org: ORG, data: { atis: 'deee4b3fb64449d0' } },
+    c: { at: 2, model: 'claude-sonnet-5-5', org: ORG, data: { atis: '71be03d95ca8f264' } },
     d: { at: 9, model: 'claude-sonnet-5-5', org: 'someone-else', data: {} },
   },
 })
@@ -241,8 +241,8 @@ test('a confirmed routing ID shows routed in lime', async ($, on) => {
   const seen: string[] = []
   const clock = engine(on, 'claude-sonnet-5-5[1m]', {
     status: 200,
-    body: { client_data: { atis: 'deee4b3fb64449d0' } },
-  }, { seen, store: { 'model:claude-sonnet-5-5': routed('deee4b3fb64449d0') } })
+    body: { client_data: { atis: '71be03d95ca8f264' } },
+  }, { seen, store: { 'model:claude-sonnet-5-5': routed('71be03d95ca8f264') } })
   await $.session.start(START)
   await clock.settle()
 
@@ -260,7 +260,7 @@ test('the live answer wins over a cached atis', async ($, on) => {
 })
 
 test('a failed live call falls back to the cache and the last verdict, marked (cached)', async ($, on) => {
-  engine(on, 'claude-sonnet-5-5', { status: 500 }, { store: { 'model:claude-sonnet-5-5': routed('deee4b3fb64449d0') } })
+  engine(on, 'claude-sonnet-5-5', { status: 500 }, { store: { 'model:claude-sonnet-5-5': routed('71be03d95ca8f264') } })
   await $.session.start(START)
 
   expect((await label($)).map(t => t.text)).toEqual(['routed to Sonnet Next', ' (cached)'])
@@ -268,8 +268,8 @@ test('a failed live call falls back to the cache and the last verdict, marked (c
 
 test('the family comes from the selected model: Opus, in the row and the pinned text', async ($, on) => {
   const pins: (string | undefined)[] = []
-  const clock = engine(on, 'claude-opus-5-5', { status: 200, body: { client_data: { atis: 'ed131fe87d3784fd' } } },
-    { surfaces: [], pins, store: { 'model:claude-opus-5-5': routed('ed131fe87d3784fd') } })
+  const clock = engine(on, 'claude-opus-5-5', { status: 200, body: { client_data: { atis: 'c4f29a6e10d7b583' } } },
+    { surfaces: [], pins, store: { 'model:claude-opus-5-5': routed('c4f29a6e10d7b583') } })
   await $.session.start(START)
   await clock.settle()
 

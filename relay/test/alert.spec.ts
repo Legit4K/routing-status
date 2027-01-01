@@ -15,13 +15,13 @@ test('a model id gives its class and a display name', () => {
 })
 
 test('a versioned token is reduced to its pin; others are kept whole', () => {
-  assert.equal(routingId('3a08539708ff90d8'), '3a08539708ff90d8')
-  assert.equal(routingId('v1.3a08539708ff90d8.x.y.z'), '3a08539708ff90d8')
+  assert.equal(routingId('5d0c41b7e2f8963a'), '5d0c41b7e2f8963a')
+  assert.equal(routingId('v1.5d0c41b7e2f8963a.x.y.z'), '5d0c41b7e2f8963a')
 })
 
 /** 31 Dec 2026, 20:42:30 UTC. A picture's address carries the minute. */
 const AT = Date.UTC(2026, 11, 31, 20, 42, 30)
-const FACTS = { model: 'claude-opus-5-5', id: 'faeb107f7a55f82d', effort: 25, standard: 40 }
+const FACTS = { model: 'claude-opus-5-5', id: 'faeb107f00c0ffee', effort: 25, standard: 40 }
 const VIEW = { users: [] as string[], at: AT, images: 'https://r.example' }
 
 test('the owner routed: the role first, then them, both above the embed', () => {
