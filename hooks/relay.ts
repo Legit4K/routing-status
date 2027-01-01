@@ -178,7 +178,7 @@ export async function disconnect(
   return true
 }
 
-const LOST = 'Your Discord is no longer connected. Run /routing setup to connect it again.'
+const LOST = 'Your Discord is no longer connected, so no alerts are posted. Run /routing setup to connect it again.'
 
 /** The relay does not know the sign-in any more: forgotten here too, and said. */
 export async function loseConnection($: EngineInterface): Promise<void> {

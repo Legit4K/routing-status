@@ -12,7 +12,7 @@ import { openSetup, openWebKey, undoSetup } from './setup'
 import { trackOf } from './track'
 import { farOf } from './web'
 
-const USAGE = `/routing setup: connect your Discord, to be mentioned in alerts
+const USAGE = `/routing setup: connect your Discord to get alerts
 /routing web: use that sign-in in Claude Code on the web
 /routing watch: see or choose which of your computers runs the checks
 /routing disconnect: undo it`
@@ -117,10 +117,10 @@ async function overview($: EngineInterface, selected: string): Promise<string> {
     const queued = (await Promise.all(models.map(model => trackOf($, model)))).flatMap(track => track.queue).length
     lines.push(
       '',
-      me === undefined ? 'Discord: not connected, so alerts mention nobody.' : `Discord: connected as @${me.name}.`,
+      me === undefined ? 'Discord: not connected, so no alerts are posted.' : `Discord: connected as @${me.name}.`,
       ...(role === undefined ? [] : [WATCH[role]]),
       ...(last === undefined ? [] : [`Last alert: ${last.note}.`]),
-      ...(queued === 0 ? [] : [`Alerts waiting to be sent: ${queued}.`]),
+      ...(queued === 0 || me === undefined ? [] : [`Alerts waiting to be sent: ${queued}.`]),
     )
   }
 

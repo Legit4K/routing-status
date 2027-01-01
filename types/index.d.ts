@@ -18,7 +18,7 @@ export type RoutingStatus = {
 export type SetupView =
   | { step: 'sign-in'; url: string; code: string }
   | { step: 'offer'; name: string }
-  | { step: 'keep'; line: string; name: string; domain: string; copy?: 'done' | 'by-hand' }
+  | { step: 'keep'; line: string; name: string; domain: string; isWeb: boolean; copy?: 'done' | 'by-hand' }
 
 declare module 'claude-code' {
   interface PluginState {

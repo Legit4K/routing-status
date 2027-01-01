@@ -21,7 +21,7 @@ export type Track = {
   /** Until then one session is testing or sending; the others leave the record alone. */
   leaseUntil?: number
   /** Alerts not delivered yet. */
-  queue: Queued[]
+  queue: readonly Queued[]
 }
 
 /** Which events are worth an alert. */
@@ -63,8 +63,10 @@ export function settle(
 ): Track {
   const { missingSince, ...rest } = track
   const old = track.routing
-  const tell = (event: Alert['event'], facts: NonNullable<Track['routing']>): Queued[] =>
-    tells[event] ? [...track.queue, { event, model, ...facts, at: now }] : track.queue
+  // While nobody is signed in, a routing waits for that, but only for as long as it lasts.
+  const before = tells.standard ? track.queue : []
+  const tell = (event: Alert['event'], facts: NonNullable<Track['routing']>): readonly Queued[] =>
+    tells[event] ? [...before, { event, model, ...facts, at: now }] : before
   const toStandard = (from: Omit<Track, 'missingSince'>): Track =>
     track.state === 'routed' && old !== undefined
       ? { ...from, state: 'standard', queue: tell('standard', old) }
@@ -110,7 +112,7 @@ export type Seen = {
   missingSince?: number
 }
 
-export type Far = { seen?: Seen; leaseUntil?: number; queue: Queued[] }
+export type Far = { seen?: Seen; leaseUntil?: number; queue: readonly Queued[] }
 
 /**
  * What the web's ID (null: none), seen from the terminal, calls for. It is tested once:

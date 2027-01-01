@@ -20,6 +20,8 @@ export type Sheet = {
   id: Line & { starts: Record<string, number> }
   /** The time's letters, and where it ends. */
   time: Line & { end: number }
+  /** The word "Web" of the header, in the time's rows: where it starts, and its pixels in the letters file. */
+  web: Omit<Letter, 'step'>
   /** The time zone, worked out ahead: from which minute on, how many minutes from UTC, and its name. */
   zone: [from: number, offset: number, name: string][]
 }
@@ -28,7 +30,7 @@ export type Sheet = {
 type Line = { top: number; rows: number; letters: Record<string, Letter> }
 
 /** `minute`: since 1970, for the time in the corner; without it there is none. */
-export type Wanted = { event: 'routed' | 'standard'; model: string; id: string; minute?: number }
+export type Wanted = { event: 'routed' | 'standard'; model: string; id: string; minute?: number; isWeb?: boolean }
 
 /** Where each letter of a text goes, from `start` on. */
 export function place(text: string, letters: Record<string, Letter>, start: number): { letter: string; x: number }[] {
@@ -104,7 +106,7 @@ export async function stamp(
   load: Load,
   sheet: Sheet,
   pixels: Uint8Array,
-  { event, model, id, minute }: Wanted,
+  { event, model, id, minute, isWeb = false }: Wanted,
 ): Promise<Uint8Array | null> {
   const { width, height } = sheet
   const time = minute === undefined ? '' : timeText(minute, sheet.zone)
@@ -126,17 +128,26 @@ export async function stamp(
   const [top, middle, bottom, timeRows, idRows] = head.slice(0, 5).map(length => file.subarray(at, (at += length))) as [
     Buffer, Buffer, Buffer, Buffer, Buffer,
   ]
+  const copy = ({ left, width: wide, at }: Omit<Letter, 'step'>, x: number, rows: Uint8Array, count: number) => {
+    for (let row = 0; row < count; row++) {
+      // One more byte per row: the PNG's filter mark.
+      rows.set(pixels.subarray(at + row * wide, at + (row + 1) * wide), row * (width + 1) + 1 + x + left)
+    }
+  }
   const write = (text: string, line: Line, from: number, rows: Uint8Array) => {
     for (const { letter, x } of place(text, line.letters, from)) {
       const shape = line.letters[letter]
 
-      for (let row = 0; shape !== undefined && row < line.rows; row++) {
-        const from = shape.at + row * shape.width
-        // One more byte per row: the PNG's filter mark.
-        rows.set(pixels.subarray(from, from + shape.width), row * (width + 1) + 1 + x + shape.left)
+      if (shape !== undefined) {
+        copy(shape, x, rows, line.rows)
       }
     }
   }
+
+  if (isWeb) {
+    copy(sheet.web, 0, timeRows, sheet.time.rows)
+  }
+
   write(time, sheet.time, sheet.time.end - lengthOf(time, sheet.time.letters), timeRows)
   write(id, sheet.id, start, idRows)
 

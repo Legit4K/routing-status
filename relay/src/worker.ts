@@ -31,8 +31,10 @@ const tooMany = () => answer(429, { error: 'too many requests' })
 
 /** The picture an address names; the ones from before 1.5 have no time. */
 function pictureAt(pathname: string): Wanted | null {
-  const [, routed, id = '', at] = /^\/routed\/([a-z]+-\d(?:-\d)?)\/([0-9a-f]{8})(?:\/(\d{8}))?\.png$/.exec(pathname) ?? []
-  const [, standard, then] = /^\/standard\/([a-z]+-\d(?:-\d)?)(?:\/(\d{8}))?\.png$/.exec(pathname) ?? []
+  const isWeb = pathname.startsWith('/web/')
+  const path = isWeb ? pathname.slice('/web'.length) : pathname
+  const [, routed, id = '', at] = /^\/routed\/([a-z]+-\d(?:-\d)?)\/([0-9a-f]{8})(?:\/(\d{8}))?\.png$/.exec(path) ?? []
+  const [, standard, then] = /^\/standard\/([a-z]+-\d(?:-\d)?)(?:\/(\d{8}))?\.png$/.exec(path) ?? []
   const model = routed ?? standard
   const minute = at ?? then
 
@@ -42,6 +44,7 @@ function pictureAt(pathname: string): Wanted | null {
         event: routed === undefined ? 'standard' : 'routed',
         model,
         id,
+        isWeb,
         ...(minute !== undefined && { minute: Number(minute) }),
       }
 }

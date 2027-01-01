@@ -12,7 +12,7 @@ export const SETUP_PANE = 'routing-setup'
 const PANE = { id: SETUP_PANE, focus: true, closeOnEscape: true, holdToasts: true, rows: 12 } as const
 const ASK_EVERY_MS = 3_000
 
-const setup = atom({ plugin: 'routing-status', key: 'setup' } as const, null, { shape: 'setup-4' })
+const setup = atom({ plugin: 'routing-status', key: 'setup' } as const, null, { shape: 'setup-5' })
 
 /** The link being waited for. A newer one, or Skip, ends the waiting for an older one. */
 let awaited: string | undefined
@@ -99,11 +99,7 @@ async function offerTaken($: EngineInterface): Promise<void> {
 async function skip($: EngineInterface): Promise<void> {
   awaited = undefined
   await $.ui.close({ id: SETUP_PANE })
-  $.ui.log(
-    (await isWeb($))
-      ? 'Skipped. Nothing is posted about your web sessions. Changed your mind? /routing setup'
-      : 'Skipped. Your routings are posted as "Public user" and nobody is mentioned. Changed your mind? /routing setup',
-  )
+  $.ui.log('Skipped, so no alerts are posted about you. Changed your mind? /routing setup')
 }
 
 /** /routing web: the key that connects web sessions, for someone signed in here. */
@@ -133,7 +129,8 @@ async function showKey($: EngineInterface): Promise<boolean> {
   }
 
   const domain = (await relayUrl($)).replace(/^https?:\/\//, '')
-  await update($, setup, (): SetupView => ({ step: 'keep', line: keyLine(key), name: key.name, domain }))
+  const here = await isWeb($)
+  await update($, setup, (): SetupView => ({ step: 'keep', line: keyLine(key), name: key.name, domain, isWeb: here }))
 
   return true
 }
@@ -183,7 +180,13 @@ export async function drawSetup($: EngineInterface, e: RenderInput<'Pane'>): Pro
     return (
       <Box flexDirection="column" gap={1}>
         <Text>Web sessions forget who you are, so save your key there once, @{view.name}.</Text>
-        <Text>In the settings of your cloud environment, on claude.ai/code:</Text>
+        {view.isWeb ? (
+          <Text>Below the Chatbox click "Cloud" {'>'} Edit environment:</Text>
+        ) : (
+          <Text>
+            On <Link href="https://claude.ai/code">claude.ai/code</Link>, below the Chatbox click "Cloud" {'>'} Edit environment:
+          </Text>
+        )}
         <Text>
           <Text dimColor>1 </Text>Environment variables: paste the key.
         </Text>

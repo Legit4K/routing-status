@@ -9,7 +9,6 @@ export type ChannelEnv = {
   DISCORD_WEBHOOK: string
   ROLE_ID: string
   PUBLIC_MODE: string
-  DAILY_CAP: string
   USER_CAP: string
   /** How long news about one variant is gathered into one message; another value for tests. */
   GATHER_MS?: string
@@ -268,10 +267,9 @@ export class Channel extends DurableObject<ChannelEnv> {
     user: string | undefined,
     images: string,
   ): Promise<Outcome> {
-    const { PUBLIC_MODE, DAILY_CAP, USER_CAP, ROLE_ID } = this.env
+    const { PUBLIC_MODE, USER_CAP, ROLE_ID } = this.env
     const options: Options = {
       mode: PUBLIC_MODE === 'mention' || PUBLIC_MODE === 'post' ? PUBLIC_MODE : 'off',
-      dailyCap: Number(DAILY_CAP) || 0,
       userCap: Number(USER_CAP) || 0,
     }
     const key = `recent:${isOwner ? 'owner' : user}`
@@ -289,7 +287,7 @@ export class Channel extends DurableObject<ChannelEnv> {
         const users = mention ? [user!] : []
         const isTest = report.event === 'test'
         const isNew = isTest || (decision.isFirst && !(await this.isStillRouted(report.model, now)))
-        const who = users.length > 0 ? undefined : isOwner ? 'Owner' : 'Public user'
+        const who = users.length > 0 ? undefined : isOwner ? 'Owner' : 'Member'
 
         // Remembered only once Discord has it, so a failed post can be sent again.
         if (!(await this.post(report, { users, images, at: now, isTest, isNew, ...((role || isTest) && { role: ROLE_ID }), ...(who && { who }) }))) {

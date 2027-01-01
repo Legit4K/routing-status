@@ -52,7 +52,8 @@ export const ID: Line = {
 export const TIME: Line = {
   font: 'font-family="Poppins" font-weight="500" font-size="36"',
   ink: PALE,
-  ...rowsFor(HEADER, 29, 11),
+  // One more than the time needs: for the header's "Web", which shares these rows.
+  ...rowsFor(HEADER, 30, 11),
 }
 
 /** The Claude logo, 24 units wide (simple-icons, CC0). It is Anthropic's trademark. */
@@ -155,8 +156,10 @@ export const idStart = (model: string) => lead(model).x
 
 let sheet: Sheet | undefined
 
+type Filling = { id?: string; time?: string; isWeb?: boolean }
+
 /** The whole picture. Without an ID or a time, their places are left empty. */
-export function pictureSvg(event: Alert['event'], model: string, id = '', time = ''): string {
+export function pictureSvg(event: Alert['event'], model: string, { id = '', time = '', isWeb = false }: Filling = {}): string {
   const { text, x } = event === 'routed' ? lead(model) : { text: headline({ event, model, id }), x: 0 }
   let filled = ''
 
@@ -170,7 +173,7 @@ export function pictureSvg(event: Alert['event'], model: string, id = '', time =
   }
 
   return onBack(`<g transform="translate(${LEFT} ${HEADER - 35}) scale(${44 / 24})" fill="${CLAUDE}">${LOGO}</g>
-  <text x="${LEFT + 58}" y="${HEADER}" font-family="Poppins" font-weight="600" font-size="40" fill="${WHITE}">Claude Code</text>
+  <text x="${LEFT + 58}" y="${HEADER}" font-family="Poppins" font-weight="600" font-size="40" fill="${WHITE}">Claude Code${isWeb ? ' Web' : ''}</text>
   <rect x="${LEFT}" y="115" width="${W - 2 * LEFT}" height="2" fill="#303236"/>
   ${top(text)}${filled}${paths(model, event)}`)
 }

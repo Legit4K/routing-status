@@ -4,7 +4,7 @@
 import type { EngineInterface } from 'claude-code'
 
 import { routingId } from './alert'
-import { deliver, hasMail, showNotice, tells } from './deliver'
+import { deliver, hasMail, tells } from './deliver'
 import { testEffort } from './effort'
 import { isWeb, routedBefore } from './relay'
 import { NEW, settle, step } from './rules'
@@ -58,8 +58,6 @@ export async function track($: EngineInterface, model: string, token: string): P
 }
 
 async function follow($: EngineInterface, model: string, token: string): Promise<void> {
-  await showNotice($)
-
   const key = keyOf(model)
   const held = await $.store.get(key, { isVersioned: true })
   const { leaseUntil = 0, ...track } = (held.value as Track | undefined) ?? NEW
@@ -67,7 +65,7 @@ async function follow($: EngineInterface, model: string, token: string): Promise
   const id = token === '' ? null : routingId(token)
   const todo = step(track, id, now)
 
-  if (leaseUntil > now || (todo === 'nothing' && !(await hasMail($, track.queue, now)))) {
+  if (leaseUntil > now || (todo === 'nothing' && !(await hasMail($, track.queue)))) {
     return
   }
 

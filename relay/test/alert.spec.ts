@@ -63,16 +63,19 @@ test('de-routed: the people it is about, in rose', () => {
   assert.equal('footer' in m.embeds[0]!, false) // the picture and the mention say it all
 })
 
-test('an alert from the web says so', () => {
-  const m = message({ event: 'routed', ...FACTS }, { ...VIEW, users: ['1'], isWeb: true })
-  assert.equal(m.embeds[0]!.footer?.text, 'Claude Code Web · Effort 25 at xhigh · normally 40')
-  assert.equal(message({ event: 'standard', ...FACTS }, { ...VIEW, isWeb: true }).embeds[0]!.footer?.text, 'Claude Code Web')
+test('an alert from the web says so in the picture, and only there', () => {
+  const [routed] = message({ event: 'routed', ...FACTS }, { ...VIEW, users: ['1'], isWeb: true }).embeds
+  assert.equal(routed!.image!.url, 'https://r.example/web/routed/opus-5-5/faeb107f/29979162.png')
+  assert.equal(routed!.footer?.text, 'Effort 25 at xhigh · normally 40')
+  const [standard] = message({ event: 'standard', ...FACTS }, { ...VIEW, users: ['1'], isWeb: true }).embeds
+  assert.equal(standard!.image!.url, 'https://r.example/web/standard/opus-5-5/29979162.png')
+  assert.equal('footer' in standard!, false)
 })
 
 test('nobody to mention: no text above, and words below', () => {
-  const m = message({ event: 'routed', ...FACTS }, { ...VIEW, who: 'Public user' })
+  const m = message({ event: 'routed', ...FACTS }, { ...VIEW, who: 'Owner' })
   assert.equal('content' in m, false)
-  assert.equal(m.embeds[0]!.footer?.text, 'Public user · Effort 25 at xhigh · normally 40')
+  assert.equal(m.embeds[0]!.footer?.text, 'Owner · Effort 25 at xhigh · normally 40')
 })
 
 test('with no picture for the model, the headline is the title', () => {
@@ -82,6 +85,7 @@ test('with no picture for the model, the headline is the title', () => {
   assert.equal(card!.title, 'Newname 9.1 is routing to faeb107f')
   const [first] = message(later, { ...VIEW, isNew: true }).embeds
   assert.deepEqual([first!.title, first!.description], ['A new model has entered testing!', 'Newname 9.1 is routing to faeb107f'])
+  assert.equal(message(later, { ...VIEW, isWeb: true }).embeds[0]!.title, 'Newname 9.1 is routing to faeb107f on Claude Code Web')
   assert.equal(headline({ ...later, event: 'standard' }), 'Newname 9.1 has been de-routed')
   assert.equal(imagePath({ ...FACTS, event: 'routed', model: 'claude-3-5-sonnet-20241022' }, AT), null)
   // Only the digits of a hex ID can be stamped into a picture.

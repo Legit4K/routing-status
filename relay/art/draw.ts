@@ -126,6 +126,32 @@ function lettersOf(line: typeof ID, letters: string): Record<string, Letter> {
   )
 }
 
+/** The word that the header of the web's pictures has more, cut out for the relay to add. */
+function webMark(): Sheet['web'] {
+  const [without, whole] = [false, true].map(isWeb =>
+    indexed(pictureSvg('standard', models[0]!, { isWeb }), 0, 0, WIDTH, HEIGHT),
+  ) as [Uint8Array, Uint8Array]
+  const more = [...whole.keys()].filter(i => whole[i] !== without[i])
+  const across = more.map(i => i % WIDTH)
+  const [left, right] = [Math.min(...across), Math.max(...across)]
+  const [first, last] = [more[0]!, more.at(-1)!].map(i => Math.floor(i / WIDTH)) as [number, number]
+
+  if (first < TIME.top || last >= TIME.top + TIME.rows) {
+    throw new Error(`"Web" takes the rows ${first} to ${last}, the time's are ${TIME.top} to ${TIME.top + TIME.rows - 1}`)
+  }
+
+  const width = right - left + 1
+  const at = length
+
+  for (let y = TIME.top; y < TIME.top + TIME.rows; y++) {
+    pixels.push(whole.subarray(y * WIDTH + left, y * WIDTH + right + 1))
+  }
+
+  length += width * TIME.rows
+
+  return { left, width, at }
+}
+
 /** The zone's offsets and names over the next 20 years, each from the minute it starts. */
 function zoneTable(): Sheet['zone'] {
   const format = new Intl.DateTimeFormat('en-US', {
@@ -182,15 +208,6 @@ const isCurrent = () => {
 if (!isCurrent()) {
   rmSync(here('../public'), { recursive: true, force: true })
 
-  for (const event of ['routed', 'standard'] as const) {
-    mkdirSync(here(`../public/base/${event}`), { recursive: true })
-
-    for (const model of models) {
-      const file = deflateSync(prepared(pictureSvg(event, model)), { level: 9 })
-      writeFileSync(here(`../public/base/${event}/${nameOf(model)}.bin`), file)
-    }
-  }
-
   const sheet: Sheet = {
     width: WIDTH,
     height: HEIGHT,
@@ -201,8 +218,19 @@ if (!isCurrent()) {
       starts: Object.fromEntries(models.map(model => [nameOf(model), idStart(model)])),
     },
     time: { top: TIME.top, rows: TIME.rows, letters: lettersOf(TIME, IN_A_TIME), end: RIGHT },
+    web: webMark(),
     zone: zoneTable(),
   }
+
+  for (const event of ['routed', 'standard'] as const) {
+    mkdirSync(here(`../public/base/${event}`), { recursive: true })
+
+    for (const model of models) {
+      const file = deflateSync(prepared(pictureSvg(event, model)), { level: 9 })
+      writeFileSync(here(`../public/base/${event}/${nameOf(model)}.bin`), file)
+    }
+  }
+
   writeFileSync(here('../public/base/sheet.json'), JSON.stringify(sheet))
   writeFileSync(here('../public/base/letters.bin'), Buffer.concat(pixels))
   // Written last: a run that broke off is done again.

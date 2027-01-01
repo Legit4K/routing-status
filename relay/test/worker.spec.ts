@@ -37,15 +37,23 @@ after(() => w.stop())
 const send = (body: unknown, key?: string, ip = '10.1.0.1') =>
   call(w, 'POST', '/v1/report', { 'cf-connecting-ip': ip, ...(key !== undefined && { authorization: `Bearer ${key}` }) }, body)
 
+test('without a sign-in nothing is posted, whatever it is', async () => {
+  for (const event of ['routed', 'standard'])
+    for (const surface of [undefined, 'web'])
+      assert.deepEqual((await send({ ...REPORT, event, surface })).body, { posted: false, reason: 'not-signed-in' })
+  assert.equal((await send({ ...REPORT, event: 'test' })).status, 400)
+  assert.equal(w.posts.length, 0)
+})
+
 test('Discord down: the report fails, and the retry still posts', async () => {
   w.answer = 500
-  assert.equal((await send(REPORT)).status, 503)
+  assert.equal((await send(REPORT, KEY)).status, 503)
   w.answer = 200
-  assert.deepEqual((await send(REPORT)).body, { posted: true, reason: 'new-variant' })
+  assert.deepEqual((await send(REPORT, KEY)).body, { posted: true, reason: 'owner' })
   assert.equal(w.posts.length, 1)
-  assert.equal('content' in w.posts[0], false) // nobody to ping
-  assert.equal('title' in w.posts[0].embeds[0], false)
-  assert.equal(w.posts[0].embeds[0].footer.text, 'Public user · Effort 25 at xhigh · normally 40')
+  assert.equal(w.posts[0].content, `<@&${ROLE}> ${EYES}`)
+  assert.equal(w.posts[0].embeds[0].title, 'A new model has entered testing!')
+  assert.equal(w.posts[0].embeds[0].footer.text, 'Owner · Effort 25 at xhigh · normally 40')
   const { pathname } = new URL(w.posts[0].embeds[0].image.url)
   const minute = Number(/^\/routed\/opus-5-5\/aaaaaaaa\/(\d{8})\.png$/.exec(pathname)?.[1])
   assert.ok(Math.abs(minute - Date.now() / 60_000) < 3, pathname)
@@ -53,24 +61,15 @@ test('Discord down: the report fails, and the retry still posts', async () => {
   assert.deepEqual([picture.status, picture.headers.get('content-type')], [200, 'image/png'])
 })
 
-test('the same variant: skipped for the public, posted for the owner with the role', async () => {
-  assert.deepEqual((await send(REPORT)).body, { posted: false, reason: 'recent-variant' })
-  assert.equal((await send(REPORT, KEY)).body.posted, true)
-  assert.equal(w.posts.at(-1).content, `<@&${ROLE}> ${EYES}`)
-  assert.equal(w.posts.at(-1).embeds[0].title, 'A new model has entered testing!') // the public one before did not use it up
-  assert.match(w.posts.at(-1).embeds[0].footer.text, /^Owner · Effort /)
-})
-
 test('two reports of one new variant at the same moment give one post', async () => {
   const before = w.posts.length
   const twin = { ...REPORT, id: 'cccccccccccccccc' }
-  const both = await Promise.all([send(twin), send(twin)])
+  const both = await Promise.all([send(twin, KEY), send(twin, KEY)])
   assert.deepEqual(both.map(r => r.body.posted).sort(), [false, true])
   assert.equal(w.posts.length, before + 1)
 })
 
-test('without a sign-in only the owner posts de-routed and test messages', async () => {
-  assert.deepEqual((await send({ ...REPORT, event: 'standard' })).body, { posted: false, reason: 'not-signed-in' })
+test('the owner posts de-routed and test messages with the key alone', async () => {
   assert.equal((await send({ ...REPORT, event: 'standard' }, KEY)).body.posted, true)
   assert.equal(w.posts.at(-1).embeds[0].color, 0xf43f5e)
   assert.equal((await send({ ...REPORT, event: 'test' }, KEY)).body.posted, true)
@@ -87,15 +86,18 @@ test('a stamped picture is what drawing the whole text would give', async () => 
     ['routed', 'haiku-6', 'cf8e7b9a', undefined, ''], // an address from before pictures had a time
     ['standard', 'fable-5-2', '', 29634000, 'May 6 · 12:00 AM EDT'],
     ['standard', 'opus-5-6', '', undefined, ''],
+    ['web/routed', 'opus-5-6', '3a085397', MINUTE, 'Dec 31 · 3:42 PM EST'],
+    ['web/standard', 'sonnet-5-6', '', 29634000, 'May 6 · 12:00 AM EDT'],
   ] as const
-  for (const [event, model, id, minute, time] of cases) {
-    const path = [event, model, ...(id === '' ? [] : [id]), ...(minute === undefined ? [] : [minute])].join('/')
+  for (const [kind, model, id, minute, time] of cases) {
+    const event = kind.endsWith('routed') ? 'routed' : 'standard'
+    const path = [kind, model, ...(id === '' ? [] : [id]), ...(minute === undefined ? [] : [minute])].join('/')
     const res = await fetch(`${w.base}/${path}.png`)
     assert.equal(res.headers.get('cache-control'), 'public, max-age=31536000, immutable', path)
     const file = Buffer.from(await res.arrayBuffer())
     assert.equal(contentOf(file).length, (WIDTH + 1) * HEIGHT, path)
     const got = pixels(file.toString('base64'))
-    const want = pixels(Buffer.from(render(pictureSvg(event, `claude-${model}`, id, time)).asPng()).toString('base64'))
+    const want = pixels(Buffer.from(render(pictureSvg(event, `claude-${model}`, { id, time, isWeb: kind.startsWith('web/') })).asPng()).toString('base64'))
     assert.equal(got.length, WIDTH * HEIGHT * 4)
     let worst = 0
     for (let i = 0; i < got.length; i++) worst = Math.max(worst, Math.abs(got[i]! - want[i]!))
@@ -124,6 +126,7 @@ test('no picture for another model, another kind of ID or time', async () => {
   for (const path of [
     'routed/nope-1-0/3a085397', 'routed/opus-5-6/hello123', 'routed/opus-5-6/3a0853970', 'routed/opus-5-6/3A085397',
     'routed/opus-5-6', 'routed/opus-5-6/3a085397/1', 'routed/opus-5-6/3a085397/tomorrow', 'standard/opus-5-6/hello123', 'other/opus-5-6',
+    'web/other/opus-5-6', 'web/opus-5-6', 'web/web/standard/opus-5-6',
   ])
     assert.equal((await fetch(`${w.base}/${path}.png`)).status, 404, path)
 })

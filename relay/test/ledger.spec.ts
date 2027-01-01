@@ -15,7 +15,7 @@ const OWNER: Sender = { isOwner: true, hasKey: true, user: '1' }
 const ANN: Sender = { isOwner: false, user: '2' }
 const BEN: Sender = { isOwner: false, user: '3' }
 const NOBODY: Sender = { isOwner: false }
-const OPTIONS: Options = { mode: 'mention', dailyCap: 3, userCap: 4 }
+const OPTIONS: Options = { mode: 'mention', userCap: 4 }
 
 /** Runs reports in order, keeping the memory; says for each what was posted and who was pinged. */
 function play(steps: [day: number, Report, Sender][], options = OPTIONS): string[] {
@@ -57,12 +57,9 @@ test('the first routing of a class is the one after 7 days without any, for anyo
   assert.deepEqual(firsts([[0, on(), ANN], [6, on(B), BEN], [12, on(), OWNER], [19.1, on(B), OWNER]]), [true, false, false, true])
 })
 
-test('someone who is not signed in can neither be the first nor use it up, since anyone can send such a report', () => {
-  assert.deepEqual(firsts([[0, on(), NOBODY], [1, on(), ANN], [2, on(B), NOBODY], [7.5, on(B), NOBODY], [8.1, on(B), ANN]]), [
-    false, true, false, false, true,
-  ])
-  // Nor does what version 2.4 remembered, where it did not say who it was about, make a class new.
-  const { active: _, ...old } = decide(EMPTY, undefined, on(), T0, ANN, OPTIONS).ledger
+test('a class that version 2.4 remembered a routing in is not new', () => {
+  const { active: _, ...rest } = EMPTY
+  const old = { ...rest, variants: { [`opus/${A}`]: T0 } }
   assert.equal(decide(old, undefined, on(B), T0 + DAY, BEN, OPTIONS).isFirst, false)
   assert.equal(decide(old, undefined, on(B), T0 + 8 * DAY, BEN, OPTIONS).isFirst, true)
 })
@@ -131,16 +128,14 @@ test('one person has a daily limit; the owner has none', () => {
   assert.equal(flips(OWNER).every(r => r.startsWith('post')), true)
 })
 
-test('not signed in: a variant once in 7 days, never de-routed, never a ping, with a daily limit', () => {
-  assert.deepEqual(play([[0, on(), NOBODY], [1, on(), NOBODY], [1, off(), NOBODY], [9, on(), NOBODY]]), [
-    'post', 'recent-variant', 'not-signed-in', 'post',
-  ])
-  assert.deepEqual(play([[0, on(), ANN], [0, on(), NOBODY]]), ['post+person', 'recent-variant'])
-  assert.deepEqual(play(['1', '2', '3', '4'].map(c => [0, on(c.repeat(16)), NOBODY])), ['post', 'post', 'post', 'daily-cap'])
+test('not signed in: nothing is posted and nothing is remembered, since anyone can send such a report', () => {
+  assert.deepEqual(play([[0, on(), NOBODY], [0, off(), NOBODY], [0, web(on()), NOBODY]]), Array(3).fill('not-signed-in'))
+  const d = decide(EMPTY, undefined, on(), T0, NOBODY, OPTIONS)
+  assert.deepEqual([d.ledger, d.recent], [EMPTY, undefined])
 })
 
 test('the modes: post drops the mention, off drops the post, and the owner is not affected', () => {
-  const steps: [number, Report, Sender][] = [[0, on(), ANN], [0, on(B), NOBODY], [0, on(), OWNER]]
+  const steps: [number, Report, Sender][] = [[0, on(), ANN], [0, on(B), BEN], [0, on(), OWNER]]
   assert.deepEqual(play(steps, { ...OPTIONS, mode: 'post' }), ['post', 'post', 'post+role+person'])
   assert.deepEqual(play(steps, { ...OPTIONS, mode: 'off' }), ['public-off', 'public-off', 'post+role+person'])
 })
@@ -160,8 +155,8 @@ test('what version 2.0 remembered about a person is no obstacle', () => {
   assert.equal(decide(EMPTY, old, on(), T0, ANN, OPTIONS).post, true)
 })
 
-test('the web is news of its own, and only for people who are signed in', () => {
-  assert.deepEqual(play([[0, on(), ANN], [0, web(on()), ANN], [0, web(on()), NOBODY]]), ['post+person', 'post+person', 'not-signed-in'])
+test('the web is news of its own', () => {
+  assert.deepEqual(play([[0, on(), ANN], [0, web(on()), ANN]]), ['post+person', 'post+person'])
 })
 
 test('a web session that starts anew has nothing new to say, however much later', () => {
@@ -190,9 +185,9 @@ test('what is remembered about the web says enough to carry on from', () => {
 })
 
 test('memory older than the window is dropped', () => {
-  const first = decide(EMPTY, undefined, on(), T0, NOBODY, OPTIONS)
-  const d = decide(first.ledger, undefined, on(B), T0 + 9 * DAY, NOBODY, OPTIONS)
-  assert.deepEqual(Object.keys(d.ledger.variants), [`opus/${B}`])
+  const first = decide(EMPTY, undefined, on(), T0, OWNER, OPTIONS)
+  const d = decide(first.ledger, undefined, on(B, 'claude-sonnet-5-6'), T0 + 9 * DAY, ANN, OPTIONS)
+  assert.deepEqual([d.ledger.classes, Object.keys(d.ledger.active)], [{}, ['sonnet']])
 })
 
 test('a report is rebuilt from checked fields; anything odd is refused', () => {

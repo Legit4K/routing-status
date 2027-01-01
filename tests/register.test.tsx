@@ -509,7 +509,7 @@ test('no routing ID: no test request is made', async ($, on) => {
   expect(w.asked).toEqual([])
 })
 
-test('the owner is reported with the key and their Discord, once, without a notice', async ($, on) => {
+test('the owner is reported with the key and their Discord, once', async ($, on) => {
   const w = world()
   const clock = engine(on, M, live(A), { w, key: 'k', relayUrl: RELAY, store: { ...fresh(), ...ANN } })
   await $.session.start(START)
@@ -520,7 +520,7 @@ test('the owner is reported with the key and their Discord, once, without a noti
   expect([w.asked.length, w.logs.length]).toEqual([0, 0])
 })
 
-test('someone connected: reported at once, no notice needed, and again when de-routed', async ($, on) => {
+test('someone connected: reported at once, and again when de-routed', async ($, on) => {
   const w = world()
   const bootstrap = live(A)
   const clock = engine(on, M, bootstrap, { w, relayUrl: RELAY, store: { ...fresh(), ...ANN } })
@@ -547,40 +547,39 @@ test('a failing bootstrap call is no news', async ($, on) => {
   expect(w.reports).toEqual([])
 })
 
-test('nobody in particular is told first; the report follows 10 minutes later, with nothing about them', async ($, on) => {
+test('someone not signed in: nothing is sent and nothing is said, however long it takes', async ($, on) => {
   const w = world()
   const clock = engine(on, M, live(A), { w, relayUrl: RELAY, store: fresh() })
-  await $.session.start(START)
-  await clock.settle()
-  expect(w.logs).toHaveLength(1)
-  expect(w.logs[0]).toContain('Public user')
-  expect(w.logs[0]).toContain('/routing setup')
-  expect(w.logs[0]?.startsWith('When you are routed')).toBe(true)
-
-  await clock.advance(540_000)
-  expect(w.reports).toEqual([])
-  await clock.advance(120_000)
-  expect(w.reports).toEqual([{ body: { event: 'routed', ...FACTS } }])
-  expect(w.logs).toHaveLength(1)
-})
-
-test('where nobody can read the notice, nothing is reported', async ($, on) => {
-  const w = world()
-  const clock = engine(on, M, live(A), { w, relayUrl: RELAY, surfaces: [], store: fresh() })
   await $.session.start(START)
   await clock.settle()
   await clock.advance(1_200_000)
 
   expect([w.logs, w.reports]).toEqual([[], []])
+  const said = await run($, '')
+  expect(said).toContain('Discord: not connected, so no alerts are posted.')
+  expect(said).not.toContain('waiting')
 })
 
-test('nobody in particular being de-routed is not reported', async ($, on) => {
+test('signing in while routed: the alert that had nobody to mention goes out now', async ($, on) => {
   const w = world()
-  const clock = engine(on, M, live(), { w, relayUrl: RELAY, store: { [`model:${M}`]: routed(A), notice: -600_000 } })
+  const clock = engine(on, M, live(A), { w, relayUrl: RELAY, store: fresh() })
+  await $.session.start(START)
+  await clock.settle()
+  await run($, 'setup')
+  w.state = 'connected'
+  await clock.advance(63_000)
+  expect(w.reports).toEqual([{ body: { event: 'routed', ...FACTS }, connection: 'token-1' }])
+})
+
+test('routed and de-routed before signing in: that is over, and nothing is sent', async ($, on) => {
+  const w = world()
+  const clock = engine(on, M, live(), { w, relayUrl: RELAY, store: fresh() })
   await $.session.start(START)
   await clock.settle()
   await clock.advance(120_000)
-
+  await run($, 'setup')
+  w.state = 'connected'
+  await clock.advance(120_000)
   expect(w.reports).toEqual([])
 })
 
@@ -619,18 +618,21 @@ test('another session holds the lease: this one neither tests nor sends until it
   expect(w.reports).toHaveLength(1)
 })
 
-test('signed out on the relay: the person is told, and the alert goes out without them', async ($, on) => {
+test('signed out on the relay: the person is told, and the alert waits for them to sign in again', async ($, on) => {
   const w = world({ relay: { status: 401, body: { error: 'not connected' } } })
-  const store = { ...fresh(), ...ANN, notice: -600_000 }
-  const clock = engine(on, M, live(A), { w, relayUrl: RELAY, store })
+  const clock = engine(on, M, live(A), { w, relayUrl: RELAY, store: { ...fresh(), ...ANN } })
   await $.session.start(START)
   await clock.settle()
-  expect(w.logs.at(-1)).toContain('no longer connected')
+  expect(w.logs.at(-1)).toContain('no longer connected, so no alerts are posted')
 
   w.relay = POSTED
-  await clock.advance(60_000)
-  expect(w.reports).toEqual([{ body: { event: 'routed', ...FACTS } }])
+  await clock.advance(120_000)
+  expect(w.reports).toEqual([])
   expect(await run($, '')).toContain('Discord: not connected')
+  await run($, 'setup')
+  w.state = 'connected'
+  await clock.advance(63_000)
+  expect(w.reports.map(r => r.connection)).toEqual(['token-1'])
 })
 
 test('a wrong owner key is not taken for a lost sign-in', async ($, on) => {
@@ -859,6 +861,7 @@ test('after signing in, one press gets the web key: copied, and where it goes', 
   const { ui, says } = await pane($)
   await ui.press({ key: 'web' })
   expect(w.webKeys).toBe(1)
+  expect(await says(/, below the Chatbox click "Cloud" > Edit environment:$/)).toBe(true)
   expect(await says(/Environment variables: paste the key/)).toBe(true)
   expect(await says(/allow relay\.example/)).toBe(true)
   expect(await says(/Key copied/)).toBe(false)
@@ -1068,9 +1071,9 @@ test('on the web the tokens are asked for as the web does, and the words are pin
   expect(pins.at(-1)).toBe('not routed')
 })
 
-test('on the web without a sign-in: no notice, and nothing is reported', async ($, on) => {
+test('on the web without a sign-in nothing is reported', async ($, on) => {
   const w = world()
-  const store = { [`model:${M}`]: routed(A), notice: -600_000 }
+  const store = { [`model:${M}`]: routed(A) }
   const clock = engine(on, M, live(), { ...THERE, w, env: WEB, store })
   await $.session.start(START)
   await clock.settle()
@@ -1124,6 +1127,7 @@ test('/routing setup on the web ends with the key: copied, or shown where that i
 
   const ui = await $.ui.mount({ ...SETUP, surface: 'desktop' })
   const shown = async () => (await ui.find({ type: 'Text', text: /^ROUTING_STATUS_KEY=/ })) !== undefined
+  expect(await ui.find({ type: 'Text', text: /^Below the Chatbox click "Cloud" > Edit environment:$/ })).toBeDefined()
   expect(await shown()).toBe(false)
   await ui.press({ key: 'copy-key' })
   expect(w.copied).toEqual(['ROUTING_STATUS_KEY=ann:token-1'])

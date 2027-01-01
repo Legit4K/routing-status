@@ -163,7 +163,7 @@ test('on the web: alerts say so, and a new session can ask where things stood', 
   w.posts.length = 0
   const there = { surface: 'web', id: 'abababababababab' }
   assert.equal((await report(token, there)).body.posted, true)
-  assert.match(w.posts[0].embeds[0].footer.text, /^Claude Code Web · /)
+  assert.match(w.posts[0].embeds[0].image.url, /\/web\/routed\/opus-5-5\//)
   assert.deepEqual(await memory(token), { routed: { 'claude-opus-5-5': { id: 'abababababababab', effort: 25, standard: 40 } } })
   assert.equal((await report(token, there)).body.reason, 'repeat')
   assert.equal((await call(w, 'GET', '/v1/state', { ...from(), 'x-connection': 'f'.repeat(64) })).status, 401)

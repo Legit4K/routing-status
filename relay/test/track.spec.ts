@@ -83,7 +83,18 @@ test('the same ID coming back is a new routing and is tested again', () => {
   assert.deepEqual(events(settle({ ...gone, queue: [] }, M, A, ROUTED, 3 * MIN, TO)), [`routed ${A}`])
 })
 
-test('nobody to tell: no alert is queued', () => {
+test('nobody to mention yet: a routing waits for a sign-in, unless it ends before', () => {
+  const unknown = { routed: true, standard: false }
+  const waiting = settle(NEW, M, A, ROUTED, 0, unknown)
+  assert.deepEqual(events(waiting), [`routed ${A}`])
+  const missed = settle(waiting, M, null, null, MIN, unknown)
+  assert.deepEqual(events(missed), [`routed ${A}`])
+  assert.deepEqual(events(settle(missed, M, null, null, 2 * MIN, unknown)), [])
+  // Another one in its place: the newest alone.
+  assert.deepEqual(events(settle(waiting, M, B, ROUTED, MIN, unknown)), [`routed ${B}`])
+})
+
+test('no relay: no alert is queued', () => {
   assert.deepEqual(settle(NEW, M, A, ROUTED, 0, { routed: false, standard: false }).queue, [])
 })
 

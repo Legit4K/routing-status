@@ -22,8 +22,10 @@ export type Embed = {
 /** The part of a routing ID that is short enough to say. */
 export const shortId = (id: string) => id.slice(0, 8)
 
+type Said = Pick<Alert, 'event' | 'model' | 'id'>
+
 /** What an alert says. The picture carries it; without one, the message's own text. */
-export function headline({ event, model, id }: Pick<Alert, 'event' | 'model' | 'id'>): string {
+export function headline({ event, model, id }: Said): string {
   const name = parseModel(model)?.name ?? model
 
   return event === 'standard' ? `${name} has been de-routed` : `${name} is routing to ${shortId(id)}`
@@ -42,7 +44,7 @@ export function drawnModels(): string[] {
 }
 
 /** Where the relay serves the picture of an alert from `at`; null where there is none. */
-export function imagePath({ event, model, id }: Pick<Alert, 'event' | 'model' | 'id'>, at: number): string | null {
+export function imagePath({ event, model, id }: Said, at: number, isWeb = false): string | null {
   const [, family = '', version = ''] = /^claude-([a-z]+)-(\d+(?:-\d)?)(?:-\d{8})?$/.exec(model) ?? []
 
   if (!DRAWN_CLASSES.includes(family) || !DRAWN_VERSIONS.includes(version)) {
@@ -50,12 +52,13 @@ export function imagePath({ event, model, id }: Pick<Alert, 'event' | 'model' | 
   }
 
   const minute = String(Math.floor(at / 60_000)).padStart(8, '0')
+  const place = isWeb ? 'web/' : ''
 
   if (event === 'standard') {
-    return `standard/${family}-${version}/${minute}.png`
+    return `${place}standard/${family}-${version}/${minute}.png`
   }
 
-  return /^[0-9a-f]{8}/.test(id) ? `routed/${family}-${version}/${shortId(id)}/${minute}.png` : null
+  return /^[0-9a-f]{8}/.test(id) ? `${place}routed/${family}-${version}/${shortId(id)}/${minute}.png` : null
 }
 
 export type View = {
@@ -76,18 +79,18 @@ export type View = {
 
 export function message(alert: Alert, { role, users, who, at, images, isWeb = false, isTest = false, isNew = isTest }: View) {
   const { event, effort, standard } = alert
-  const picture = imagePath(alert, at)
+  const picture = imagePath(alert, at, isWeb)
+  const words = `${headline(alert)}${isWeb ? ' on Claude Code Web' : ''}`
   const below = [
     ...(isTest ? ['Test'] : []),
     ...(who === undefined ? [] : [who]),
-    ...(isWeb ? ['Claude Code Web'] : []),
     ...(event === 'routed' ? [`Effort ${effort} at xhigh`, `normally ${standard}`] : []),
   ]
   const card: Embed = {
     ...(isNew && { title: NEW_MODEL }),
     ...(picture !== null
       ? { image: { url: `${images}/${picture}` } }
-      : isNew ? { description: headline(alert) } : { title: headline(alert) }),
+      : isNew ? { description: words } : { title: words }),
     color: event === 'routed' ? EMERALD : ROSE,
     // Discord draws the footer right below the picture.
     ...(below.length > 0 && { footer: { text: below.join(' · ') } }),
