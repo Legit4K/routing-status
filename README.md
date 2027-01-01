@@ -35,24 +35,24 @@ You can skip step 3. Your status line says `routed to Opus Next` or `not routed 
 Claude Code doesn't update mods like this one by itself. To turn that on, once:
 
 1. Type `/plugin` and go to the **Marketplaces** tab with the → key.
-2. Choose `routing-status-mod`, then **Turn on auto-update**.
+2. Choose `legit-mods`, then **Turn on auto-update**.
 
 To update by hand instead, run these in a terminal and restart Claude Code:
 
 ```
-claude plugin marketplace update routing-status-mod
-claude plugin update routing-status@routing-status-mod
+claude plugin marketplace update legit-mods
+claude plugin update routing-status@legit-mods
 ```
 
 ### Claude Code on the web
 
 The web is routed separately from the terminal, and alerts from there say "Claude Code Web".
 
-1. Download [routing-status.zip](https://routing-status.voxelbench.workers.dev/routing-status.zip). On claude.ai, open **Customize > Plugins**, choose **Add > Upload plugin** and pick the file.
+1. On claude.ai, open **Customize > Plugins**, choose **Add > Add marketplace**, enter `Legit4K/routing-status` and turn on the mod. New versions then arrive by themselves.
 2. In your cloud environment's settings, allow the domain `routing-status.voxelbench.workers.dev` under **Network access**.
 3. Start a new web session, type `/routing setup` in full and sign in with Discord. It then gives you a key to save under **Environment variables**, so that later sessions stay connected.
 
-Without the sign-in, nothing is posted about your web sessions. New versions have to be uploaded again.
+Without the sign-in, nothing is posted about your web sessions.
 
 ## Commands
 

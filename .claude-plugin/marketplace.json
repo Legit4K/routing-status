@@ -1,7 +1,7 @@
 {
-  "name": "routing-status-mod",
+  "name": "legit-mods",
   "owner": { "name": "Legit4K" },
-  "description": "The routing-status mod for Claude Code",
+  "description": "Mods for Claude Code by Legit4K",
   "plugins": [
     {
       "name": "routing-status",

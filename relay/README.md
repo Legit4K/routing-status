@@ -30,7 +30,9 @@ A sign-in is deleted when its computer disconnects or removes the mod, and when 
 
 ## Release a new version of the mod
 
-The relay also hands out the mod. Raise `version` in `.claude-plugin/plugin.json`, then `npm run deploy`: it packs the mod's own files into a zip and lists it in `marketplace.json`, both in `public/`. `routing-status.zip` is always the latest, for uploading to claude.ai. Without a new version number, nobody gets the update.
+The relay also hands out the mod. Raise `version` in `.claude-plugin/plugin.json`, then `npm run deploy`: it packs the mod's own files into a zip and lists it in `marketplace.json`, both in `public/`. `routing-status.zip` is always the latest, for uploading to claude.ai by hand.
+
+People on the web get the mod from this repository itself, as a marketplace. So push to `main` together with a deploy: a new version number there is a release too. Without a new version number, nobody gets the update.
 
 ## Change
 
