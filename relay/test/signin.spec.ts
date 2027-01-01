@@ -5,13 +5,15 @@ import { call, KEY, REPORT, ROLE, start } from './relay.ts'
 import type { World } from './relay.ts'
 
 const GATHER = 1500
+/** 30 days, in here. Longer than any other test needs a sign-in. */
+const KEEP = 9000
 let w: World
 let ip = 0
 /** Each caller has an address of their own. */
 const from = () => ({ 'cf-connecting-ip': `10.0.0.${++ip}` })
 
 before(async () => {
-  w = await start({ GATHER_MS: String(GATHER) })
+  w = await start({ GATHER_MS: String(GATHER), KEEP_MS: String(KEEP), SWEEP_MS: '400' })
 }, { timeout: 40_000 })
 after(() => w.stop())
 
@@ -151,4 +153,20 @@ test('disconnected: the token is worth nothing, and the mod is told instead of p
   const refused = await report(token, { id: 'dddddddddddddddd' })
   assert.deepEqual([refused.status, refused.body], [401, { error: 'not connected' }])
   assert.equal(w.posts.length, 0)
+})
+
+test('a sign-in nobody uses is deleted, and one that checks in stays', async () => {
+  const [ann, ben] = [await connect(ANN, 'ann'), await connect(BEN, 'ben')]
+  const checkIn = async (token: string) => (await call(w, 'PUT', '/v1/connect', { ...from(), 'x-connection': token })).status
+  await wait(KEEP * 0.6)
+  assert.equal(await checkIn(ann), 200)
+  await wait(KEEP * 0.6)
+  assert.equal(await checkIn(ben), 401) // silent for too long
+  assert.equal(await checkIn(ann), 200)
+  const before = w.posts.length
+  assert.equal((await report(ben, { id: 'eeeeeeeeeeeeeeee' })).status, 401)
+  assert.equal((await report(ann, { id: 'eeeeeeeeeeeeeeee' })).body.posted, true)
+  // Cleaning up touches the relay's own records, never a message: Discord is only ever posted to.
+  assert.equal(w.posts.length, before + 1)
+  assert.deepEqual([...new Set(w.calls)], ['POST'])
 })

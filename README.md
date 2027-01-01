@@ -50,13 +50,13 @@ claude plugin update routing-status@routing-status-mod
 | --- | --- |
 | `/routing` | Shows the routing of each model |
 | `/routing setup` | Connects your Discord |
-| `/routing disconnect` | Undoes that and deletes your Discord ID from our relay |
+| `/routing disconnect` | Undoes that. Removing the mod does too |
 
 ## What is sent to us
 
 **The mod reports routings to a channel in Dev Mode, and this cannot be turned off.** A report holds the model, the routing ID and the two effort numbers. It never holds your prompts, your code or your Claude account.
 
-- **Signed in with Discord:** the channel mentions you by name, each time you are routed or de-routed. We keep your Discord ID until you disconnect, and nothing else of your account.
+- **Signed in with Discord:** the channel mentions you by name, each time you are routed or de-routed. We keep your Discord ID and your last alert for each model, and nothing else of your account. Both are deleted when you disconnect, remove the mod or turn it off, and after 30 days without using it. To know that, the mod checks in with our relay once a day. Alerts already posted stay in the channel.
 - **Not signed in:** you appear as "Public user". The mod tells you this on first run and sends nothing for the next 10 minutes.
 
 Our relay runs on Cloudflare, which sees your IP address as any website would; we don't store it. If you don't want any of this, uninstall the mod.

@@ -26,6 +26,8 @@ The role is pinged once per class (Opus, Sonnet, ...) in 7 days, and once for cl
 3. Put the same owner key in `~/.claude/routing-status/owner-key` on your own machine, and the worker's address in `RELAY` in `hooks/relay.ts`. `ROUTING_STATUS_RELAY` overrides that address for a local test.
 4. Run `/routing setup` yourself, then `/routing test` for a test alert. It looks like a real one and pings you, but not the role.
 
+A sign-in is deleted when its computer disconnects or removes the mod, and when it hasn't checked in for 30 days. Messages in Discord are never deleted.
+
 ## Release a new version of the mod
 
 The relay also hands out the mod. Raise `version` in `.claude-plugin/plugin.json`, then `npm run deploy`: it packs the mod's own files into a zip and lists it in `marketplace.json`, both in `public/`. Without a new version number, nobody gets the update.

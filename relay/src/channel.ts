@@ -13,18 +13,25 @@ export type ChannelEnv = {
   USER_CAP: string
   /** How long news about one variant is gathered into one message; another value for tests. */
   GATHER_MS?: string
+  /** How long a sign-in lasts that is not used, and how often that is looked at; other values for tests. */
+  KEEP_MS?: string
+  SWEEP_MS?: string
 }
 
 export type Outcome = { isDelivered: boolean; posted: boolean; reason: string }
 
 /** A sign-in under way: `name` once Discord has said who it is. */
 type Link = { code: string; token: string; until: number; name?: string }
-/** Who is signed in on one computer. */
+/** Who is signed in on one computer, and when it last said that it is still in use. */
 type Connection = { user: string; at: number }
 /** News about one variant: posted at `until`, for those who came after the last message. */
 type Gathering = { report: Report; users: string[]; until: number; images: string; tries: number }
 
 const LINK_MS = 600_000
+const DAY_MS = 86_400_000
+const KEEP_DAYS = 30
+/** As many keys as storage deletes in one go. */
+const BATCH = 128
 /** Discord takes 2000 characters, and each mention has about 23. */
 const MENTIONS = 80
 const TRIES = 120
@@ -79,6 +86,7 @@ export class Channel extends DurableObject<ChannelEnv> {
       [`link:${id}`]: { ...link, name: user.name } satisfies Link,
       [`user:${link.token}`]: { user: user.id, at: Date.now() } satisfies Connection,
     })
+    await this.planSweep()
 
     return true
   }
@@ -94,6 +102,60 @@ export class Channel extends DurableObject<ChannelEnv> {
 
   async userOf(token: string): Promise<string | null> {
     return (await this.ctx.storage.get<Connection>(`user:${token}`))?.user ?? null
+  }
+
+  /** The computer is still in use; false when its sign-in is gone. */
+  async checkIn(token: string): Promise<boolean> {
+    const connection = await this.ctx.storage.get<Connection>(`user:${token}`)
+
+    if (connection === undefined) {
+      return false
+    }
+
+    await this.ctx.storage.put(`user:${token}`, { ...connection, at: Date.now() } satisfies Connection)
+    await this.planSweep()
+
+    return true
+  }
+
+  /** Makes sure that unused sign-ins are looked for, once a day. */
+  private async planSweep(): Promise<void> {
+    const planned = await this.ctx.storage.get<number>('sweep')
+
+    if (planned === undefined) {
+      const at = Date.now() + (Number(this.env.SWEEP_MS) || DAY_MS)
+      await this.ctx.storage.put('sweep', at)
+      await this.wakeBy(at)
+    }
+  }
+
+  /** Forgets who has not been heard of for 30 days; the next look, or undefined when nobody is left. */
+  private async sweep(now: number): Promise<number | undefined> {
+    const planned = await this.ctx.storage.get<number>('sweep')
+
+    if (planned === undefined || planned > now) {
+      return planned
+    }
+
+    const keep = Number(this.env.KEEP_MS) || KEEP_DAYS * DAY_MS
+    const all = [...(await this.ctx.storage.list<Connection>({ prefix: 'user:' }))]
+    const gone = all.filter(([, connection]) => now - connection.at >= keep)
+    const keys = gone.flatMap(([key, { user }]) => [key, `recent:${user}`])
+
+    for (let i = 0; i < keys.length; i += BATCH) {
+      await this.ctx.storage.delete(keys.slice(i, i + BATCH))
+    }
+
+    if (gone.length === all.length) {
+      await this.ctx.storage.delete('sweep')
+
+      return undefined
+    }
+
+    const next = now + (Number(this.env.SWEEP_MS) || DAY_MS)
+    await this.ctx.storage.put('sweep', next)
+
+    return next
   }
 
   async disconnect(token: string): Promise<void> {
@@ -211,6 +273,12 @@ export class Channel extends DurableObject<ChannelEnv> {
         } else {
           await this.ctx.storage.delete([key, `wait:${link.token}`])
         }
+      }
+
+      const swept = await this.sweep(now)
+
+      if (swept !== undefined) {
+        wake.push(swept)
       }
 
       if (wake.length > 0) {

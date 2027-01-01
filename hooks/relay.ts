@@ -38,17 +38,18 @@ export type Reply = { status: number; body: Record<string, unknown> }
 /** One request to the relay; null when it did not answer sensibly. */
 export async function ask(
   $: EngineInterface,
-  method: 'GET' | 'POST' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   path: string,
   headers: Record<string, string>,
   body?: Record<string, unknown>,
+  timeoutMs = TIMEOUT_MS,
 ): Promise<Reply | null> {
   try {
     const res = await $.http.fetch(`${await relayUrl($)}${path}`, {
       method,
       headers: { 'content-type': 'application/json', ...headers },
       ...(body !== undefined && { body: JSON.stringify(body) }),
-      timeoutMs: TIMEOUT_MS,
+      timeoutMs,
     })
 
     return { status: res.status, body: JSON.parse(res.text) as Record<string, unknown> }
@@ -90,8 +91,8 @@ export async function checkLink($: EngineInterface, token: string): Promise<'pen
 }
 
 /** Undoes the signing in on both sides; false when the relay could not be told. */
-export async function disconnect($: EngineInterface, { token }: Connection): Promise<boolean> {
-  const reply = await ask($, 'DELETE', '/v1/connect', { 'x-connection': token })
+export async function disconnect($: EngineInterface, { token }: Connection, timeoutMs?: number): Promise<boolean> {
+  const reply = await ask($, 'DELETE', '/v1/connect', { 'x-connection': token }, undefined, timeoutMs)
 
   if (reply?.status !== 200) {
     return false
@@ -100,4 +101,54 @@ export async function disconnect($: EngineInterface, { token }: Connection): Pro
   await forget($)
 
   return true
+}
+
+const LOST = 'Your Discord is no longer connected. Run /routing setup to connect it again.'
+
+/** The relay does not know the sign-in any more: forgotten here too, and said. */
+export async function loseConnection($: EngineInterface): Promise<void> {
+  await forget($)
+  $.ui.log(LOST)
+}
+
+const DAY_MS = 86_400_000
+const HOUR_MS = 3_600_000
+
+/**
+ * Says once a day that the sign-in is still in use: the relay deletes one it has not
+ * heard of for 30 days. That is how it forgets people whose mod is simply gone.
+ */
+export async function checkIn($: EngineInterface): Promise<void> {
+  const me = await connection($)
+  const now = await $.clock.now()
+  const last = await $.store.get('checkedIn', { isVersioned: true })
+
+  if (me === undefined || (typeof last.value === 'number' && now - last.value < DAY_MS)) {
+    return
+  }
+
+  // Claimed first, so that of several sessions one does it.
+  if (!(await $.store.set('checkedIn', now, { ifVersion: last.version })).isSet) {
+    return
+  }
+
+  const reply = await ask($, 'PUT', '/v1/connect', { 'x-connection': me.token })
+
+  if (reply?.status === 401) {
+    await loseConnection($)
+  } else if (reply?.status !== 200) {
+    await $.store.set('checkedIn', now - DAY_MS + HOUR_MS) // not reached: again in an hour
+  }
+}
+
+/** A mod that is removed has little time left. */
+const GOODBYE_MS = 3_000
+
+/** The mod is being removed or turned off: the relay no longer needs to know who this is. */
+export async function sayGoodbye($: EngineInterface): Promise<void> {
+  const me = await connection($)
+
+  if (me !== undefined) {
+    await disconnect($, me, GOODBYE_MS)
+  }
 }

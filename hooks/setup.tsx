@@ -81,7 +81,7 @@ export async function undoSetup($: EngineInterface): Promise<string> {
   }
 
   return (await disconnect($, me))
-    ? `Disconnected @${me.name}, and the relay has deleted your Discord ID.`
+    ? `Disconnected @${me.name}, and the relay has deleted your Discord ID. Alerts already posted stay in the channel.`
     : 'The relay could not be reached, so you are still connected. Try again in a moment.'
 }
 

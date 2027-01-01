@@ -47,7 +47,7 @@ export const askPage = (code: string, next: string, cookie: string) =>
 <strong class="code">${escape(code)}</strong>
 <p>If it shows another one, or you didn't run <b>/routing setup</b>, close this page.</p>
 <a class="button" href="${escape(next)}">Continue with Discord</a>
-<small>When you are routed or de-routed, you will be mentioned publicly in the Dev Mode server. Of your account we keep only the Discord ID, until you run /routing disconnect.</small>`,
+<small>When you are routed or de-routed, you will be mentioned publicly in the Dev Mode server. Of your account we keep only the Discord ID, until you disconnect, remove the mod or don't use it for 30 days.</small>`,
     200,
     { 'set-cookie': cookie },
   )

@@ -41,6 +41,9 @@ type World = {
   links: number
   state: 'pending' | 'connected' | 'expired'
   gone: string[]
+  /** Tokens that checked in, and what the relay says to that; 0: it cannot be reached. */
+  present: string[]
+  presence: number
   logs: string[]
   /** Panes closed. */
   closed: string[]
@@ -56,6 +59,8 @@ const world = (over: Partial<World> = {}): World => ({
   links: 0,
   state: 'pending',
   gone: [],
+  present: [],
+  presence: 200,
   logs: [],
   closed: [],
   ...over,
@@ -110,6 +115,7 @@ function engine(
     return { value: { isAnswered: true, text: rest.says?.[e.model] ?? '40', usage: {} } } as never
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.end', () => ({ sessionId: 's' }) as never)
   on('classic.PostModelSwitch', () => ({}))
   on('classic.SessionStart', () => ({}))
   on('session.surfaces', () => ({ value: surfaces as readonly ('terminal' | 'desktop' | 'vscode' | 'mobile')[] }))
@@ -140,6 +146,12 @@ function engine(
         w.links += 1
 
         return reply(200, JSON.stringify({ url: `${RELAY}/connect/link${w.links}`, code: '4821', token: `token-${w.links}` }))
+      }
+
+      if (e.init?.method === 'PUT') {
+        w.present.push(connection!)
+
+        return w.presence === 0 ? { deny: 'unreachable' } : reply(w.presence, '{}')
       }
 
       if (e.init?.method === 'DELETE') {
@@ -751,6 +763,78 @@ test('/routing disconnect tells the relay and forgets the account', async ($, on
   expect(await run($, 'disconnect')).toContain('Disconnected @ann')
   expect(w.gone).toEqual(['ann-token'])
   expect(await run($, 'disconnect')).toContain('No Discord is connected')
+})
+
+test('removing the mod or turning it off signs out; any other end of a session does not', async ($, on) => {
+  const w = world()
+  engine(on, M, live(), { w, relayUrl: RELAY, store: { ...ANN, checkedIn: 0 } })
+  await $.session.start(START)
+
+  for (const reason of ['clear', 'prompt_input_exit', 'other']) {
+    await $.session.end({ reason } as never)
+  }
+  expect(w.gone).toEqual([])
+
+  await $.session.end({ reason: 'unload' } as never)
+  expect(w.gone).toEqual(['ann-token'])
+  expect(await run($, '')).toContain('Discord: not connected')
+})
+
+test('removing the mod without a sign-in asks nothing of the relay', async ($, on) => {
+  const w = world()
+  engine(on, M, live(), { w, relayUrl: RELAY })
+  await $.session.start(START)
+  await $.session.end({ reason: 'unload' } as never)
+
+  expect(w.gone).toEqual([])
+})
+
+/** A store that checked in so long ago that the next time is due in two minutes. */
+const DUE = { checkedIn: 120_000 - 86_400_000 }
+
+test('someone connected checks in when a day is over, and not again right after', async ($, on) => {
+  const w = world()
+  const clock = engine(on, M, live(), { w, relayUrl: RELAY, store: { ...ANN, ...DUE } })
+  await $.session.start(START)
+  await clock.settle()
+  await clock.advance(60_000)
+  expect(w.present).toEqual([])
+  await clock.advance(600_000)
+  expect(w.present).toEqual(['ann-token'])
+})
+
+test('nobody connected: no check-in', async ($, on) => {
+  const w = world()
+  const clock = engine(on, M, live(), { w, relayUrl: RELAY, store: DUE })
+  await $.session.start(START)
+  await clock.settle()
+  await clock.advance(600_000)
+  expect(w.present).toEqual([])
+})
+
+test('the relay out of reach: checked in again an hour later, and nothing is lost', async ($, on) => {
+  const w = world({ presence: 0 })
+  const clock = engine(on, M, live(), { w, relayUrl: RELAY, store: ANN })
+  await $.session.start(START)
+  await clock.settle()
+  await clock.advance(1_800_000)
+  expect(w.present).toHaveLength(1)
+  w.presence = 200
+  await clock.advance(2_400_000)
+  expect(w.present).toHaveLength(2)
+  expect(await run($, '')).toContain('connected as @ann')
+})
+
+test('away for so long that the relay has forgotten: said once, and not connected any more', async ($, on) => {
+  const w = world({ presence: 401 })
+  const clock = engine(on, M, live(), { w, relayUrl: RELAY, store: ANN })
+  await $.session.start(START)
+  await clock.settle()
+  await clock.advance(600_000)
+
+  expect(w.present).toHaveLength(1)
+  expect(w.logs.filter(l => l.includes('no longer connected'))).toHaveLength(1)
+  expect(await run($, '')).toContain('Discord: not connected')
 })
 
 test('/routing test is for the owner; the commands of version 1 show what there is now', async ($, on) => {

@@ -5,6 +5,7 @@ import type { RoutingStatus } from '../types'
 import { inOrder, normaliseModel, routingId } from './alert'
 import { runCommand } from './command'
 import { testHeaders } from './effort'
+import { checkIn, sayGoodbye } from './relay'
 import { NEW } from './rules'
 import type { Track } from './rules'
 import { drawSetup, SETUP_PANE } from './setup'
@@ -204,6 +205,7 @@ async function follow($: EngineInterface, model: string, token: string | null): 
     while (waiting !== undefined) {
       const round: { model: string; token: string | null } = waiting
       waiting = undefined
+      await checkIn($).catch(() => undefined)
       const tokens = await otherTokens($, round.model).catch(() => ({}) as Record<string, string>)
 
       if (round.token !== null) {
@@ -280,6 +282,15 @@ export const register: Register = on => {
     await check($)
 
     return started
+  })
+
+  // Heard only as this mod is removed or turned off; an update or a reload is no end.
+  on('session.end', async ($, e, next) => {
+    if (e.reason === 'unload') {
+      await sayGoodbye($).catch(() => undefined)
+    }
+
+    return next(e)
   })
 
   on('command.run', { command: 'routing' }, async ($, e) => ({

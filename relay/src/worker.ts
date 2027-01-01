@@ -120,7 +120,7 @@ async function report(request: Request, env: Env, origin: string): Promise<Respo
   return isDelivered ? answer(200, { posted, reason }) : answer(503, { error: 'try again later' })
 }
 
-/** The mod's side of signing in: start, ask how it went, undo. */
+/** The mod's side of signing in: start, ask how it went, say that it is still in use, undo. */
 async function connect(request: Request, env: Env, origin: string): Promise<Response> {
   const channel = channelOf(env)
 
@@ -151,7 +151,11 @@ async function connect(request: Request, env: Env, origin: string): Promise<Resp
     return answer(200, {})
   }
 
-  return request.method === 'GET' ? answer(200, await channel.stateOf(connection)) : answer(405, { error: 'not that' })
+  if (request.method === 'PUT') {
+    return (await channel.checkIn(connection)) ? answer(200, {}) : answer(401, { error: 'not connected' })
+  }
+
+  return request.method === 'GET' ? answer(200, { ...(await channel.stateOf(connection)) }) : answer(405, { error: 'not that' })
 }
 
 /** The person's side: a page with the code, then Discord, then back here. */

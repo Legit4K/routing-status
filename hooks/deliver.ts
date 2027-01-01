@@ -4,7 +4,7 @@
 import type { EngineInterface } from 'claude-code'
 
 import type { Alert } from './alert'
-import { ask, connection, forget, ownerKey, relayUrl } from './relay'
+import { ask, connection, loseConnection, ownerKey, relayUrl } from './relay'
 import type { Queued, Tells } from './rules'
 
 const DAY_MS = 86_400_000
@@ -78,8 +78,7 @@ export async function report(
 
   if (status === 401 && body.error === 'not connected') {
     // Signed out on the relay's side: said here, and sent again without a name.
-    await forget($)
-    $.ui.log('Your Discord is no longer connected. Run /routing setup to connect it again.')
+    await loseConnection($)
 
     return { isDone: false, note: 'Discord no longer connected' }
   }

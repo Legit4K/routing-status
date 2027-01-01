@@ -16,6 +16,8 @@ export type World = {
   base: string
   /** Messages the channel got, and what Discord answers to the next ones. */
   posts: any[]
+  /** How the webhook was called: only ever to post. */
+  calls: string[]
   answer: number
   /** Codes Discord gave out → whom they stand for. */
   people: Record<string, { id: string; username: string }>
@@ -37,12 +39,13 @@ const textOf = async (req: IncomingMessage) => {
 }
 
 export async function start(vars: Record<string, string> = {}): Promise<World> {
-  const world: World = { base: '', posts: [], answer: 200, people: {}, revoked: [], stop: () => {} }
+  const world: World = { base: '', posts: [], calls: [], answer: 200, people: {}, revoked: [], stop: () => {} }
   const { server, port } = await listen(async (req, res) => {
     const text = await textOf(req)
     const reply = (status: number, body: object) =>
       res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
     if (req.url!.startsWith('/webhook')) {
+      world.calls.push(req.method!)
       if (world.answer === 200) world.posts.push(JSON.parse(text))
       return reply(world.answer, { id: '1' })
     }
