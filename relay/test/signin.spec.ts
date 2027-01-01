@@ -222,29 +222,39 @@ test('asking for web keys again and again leaves the newest five', async () => {
   await leave(here, true)
 })
 
-/** Checks in, perhaps with a choice of who does the checks; says what this place is told. */
-const watch = async (token: string, choice?: string) =>
-  (await call(w, 'PUT', `/v1/connect${choice ? `?watch=${choice}` : ''}`, { ...from(), 'x-connection': token })).body.watch
+/** Checks in as a computer does, perhaps with a choice of who does the checks; says what it is told. */
+const watch = async (token: string, choice = 'auto') =>
+  (await call(w, 'PUT', `/v1/connect?watch=${choice}`, { ...from(), 'x-connection': token })).body.watch
 
-test('one computer does the checks for the others, until it is silent, gone, or everyone is to do it again', async () => {
+test('the first computer does the checks for the others, and takes them back after being silent', async () => {
   const [one, two, ben] = [await connect(CAT, 'cat'), await connect(CAT, 'cat'), await connect(BEN, 'ben')]
-  assert.deepEqual([await watch(one), await watch(two)], [undefined, undefined])
-  assert.equal(await watch(one, 'here'), 'here')
-  assert.deepEqual([await watch(one), await watch(two), await watch(ben)], ['here', 'elsewhere', undefined])
-  // Another one takes over; anything else asked for changes nothing.
-  assert.equal(await watch(two, 'here'), 'here')
-  assert.equal(await watch(one, 'sideways'), 'elsewhere')
-  await wait(AWAY * 1.5)
-  assert.equal(await watch(one), 'away')
-  assert.deepEqual([await watch(two), await watch(one)], ['here', 'elsewhere'])
-  await leave(two)
-  assert.equal(await watch(one), undefined)
-  await watch(one, 'here')
-  assert.equal(await watch(one, 'all'), undefined)
-  // The web looks after itself: its key cannot be the one.
   const web = (await webKey(one)).body.token
-  assert.equal(await watch(web, 'here'), undefined)
+  // Neither the web nor a mod from before there was a choice can be the one.
+  assert.equal(await watch(web), undefined)
+  assert.deepEqual((await call(w, 'PUT', '/v1/connect', { ...from(), 'x-connection': two })).body, {})
+  assert.deepEqual([await watch(one), await watch(two), await watch(ben)], ['here', 'elsewhere', 'here'])
+  await wait(AWAY * 1.5)
+  assert.equal(await watch(two), 'away')
+  assert.deepEqual([await watch(one), await watch(two)], ['here', 'elsewhere'])
+  // Gone for good: the next one to ask is the one.
+  await leave(one)
+  assert.equal(await watch(two), 'here')
+  await leave(two, true)
+  await leave(ben)
+})
+
+test('another computer can be chosen, or all of them', async () => {
+  const [one, two] = [await connect(CAT, 'cat'), await connect(CAT, 'cat')]
+  assert.equal(await watch(one), 'here')
+  assert.deepEqual([await watch(two, 'here'), await watch(one)], ['here', 'elsewhere'])
+  assert.deepEqual([await watch(one, 'all'), await watch(one), await watch(two)], ['all', 'all', 'all'])
+  await leave(two)
+  assert.equal(await watch(one), 'all')
+  // Left everywhere, the choice is forgotten too.
   await leave(one, true)
+  const again = await connect(CAT, 'cat')
+  assert.equal(await watch(again), 'here')
+  await leave(again)
 })
 
 test('disconnected: the token is worth nothing, and the mod is told instead of posting namelessly', async () => {

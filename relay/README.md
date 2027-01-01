@@ -10,7 +10,7 @@ A Cloudflare Worker that posts to the one Discord channel. It keeps the webhook 
 
 The role is pinged once per class (Opus, Sonnet, ...) in 7 days, and once for classes routed within 10 minutes of each other. People with the same news within a minute share a message. The same news about the same person is posted once, however many of their computers report it. Claude Code on the web is news of its own. Its sessions forget everything, so the relay remembers what they last reported (`GET /v1/state`). The terminal asks for it too, when it sees a routing ID come or go on the web.
 
-Each computer checks in with `PUT /v1/connect`. With `?watch=here` it becomes the one that does the background checks for that person, and the answers tell the others. If it is silent for two hours, they are told to take over.
+Each computer checks in once an hour with `PUT /v1/connect?watch=auto` and is told whether it does the person's background checks. The first one that asks does, until `?watch=here` moves them or `?watch=all` lets each do its own. If that computer is silent for two hours, the others are told to take over; once it has signed out, the next one that asks takes its place.
 
 ## Set up
 

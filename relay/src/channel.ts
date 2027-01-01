@@ -26,8 +26,9 @@ export type Outcome = { isDelivered: boolean; posted: boolean; reason: string }
 type Link = { code: string; token: string; until: number; name?: string }
 /** Who is signed in on one computer, and when it last said that it is still in use. */
 type Connection = { user: string; at: number; isWeb?: true }
-/** What one computer has to do with the checks when one of a person's does them for all; `away`: that one is silent. */
-export type Watch = 'here' | 'elsewhere' | 'away'
+/** Which of a person's computers does the checks, as one of them is told; `away`: another, but it is silent. */
+export type Watch = 'here' | 'elsewhere' | 'away' | 'all'
+const ALL = 'all'
 /** News about one variant: posted at `until`, for those who came after the last message. */
 type Gathering = { report: Report; users: string[]; until: number; images: string; tries: number }
 
@@ -143,8 +144,10 @@ export class Channel extends DurableObject<ChannelEnv> {
   }
 
   /**
-   * The computer is still in use; null when its sign-in is gone. `choice`: from now on
-   * it alone does the person's checks (`here`), or all of their computers do (`all`).
+   * The computer is still in use; null when its sign-in is gone. One of a person's
+   * computers does the checks for all: the first that asks, until they choose another
+   * (`here`) or want each to do its own (`all`). `choice` is null for the web, and for
+   * mods from before 2.4.
    */
   async checkIn(token: string, choice: string | null): Promise<{ watch?: Watch } | null> {
     return this.inTurn(async () => {
@@ -154,28 +157,26 @@ export class Channel extends DurableObject<ChannelEnv> {
         return null
       }
 
-      await this.ctx.storage.put(`user:${token}`, { ...connection, at: Date.now() } satisfies Connection)
+      const now = Date.now()
+      await this.ctx.storage.put(`user:${token}`, { ...connection, at: now } satisfies Connection)
       await this.planSweep()
 
-      const key = `watch:${connection.user}`
-
-      if (choice === 'all') {
-        await this.ctx.storage.delete(key)
-      } else if (choice === 'here' && connection.isWeb !== true) {
-        await this.ctx.storage.put(key, token)
-      }
-
-      const chosen = await this.ctx.storage.get<string>(key)
-      const there = chosen === undefined ? undefined : await this.ctx.storage.get<Connection>(`user:${chosen}`)
-
-      // None was chosen, or it has signed out since.
-      if (there === undefined) {
+      if (choice === null || connection.isWeb === true) {
         return {}
       }
 
-      const isSilent = Date.now() - there.at >= (Number(this.env.AWAY_MS) || AWAY_MS)
+      const key = `watch:${connection.user}`
+      const before = choice === 'here' ? token : choice === 'all' ? ALL : await this.ctx.storage.get<string>(key)
+      const there = before === undefined ? undefined : await this.ctx.storage.get<Connection>(`user:${before}`)
+      // None yet, or it has signed out since.
+      const chosen = before === ALL || there !== undefined ? before! : token
+      await this.ctx.storage.put(key, chosen)
 
-      return { watch: chosen === token ? 'here' : isSilent ? 'away' : 'elsewhere' }
+      if (chosen === token || chosen === ALL) {
+        return { watch: chosen === ALL ? 'all' : 'here' }
+      }
+
+      return { watch: now - there!.at >= (Number(this.env.AWAY_MS) || AWAY_MS) ? 'away' : 'elsewhere' }
     })
   }
 

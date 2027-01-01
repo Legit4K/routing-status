@@ -14,7 +14,7 @@ import { farOf } from './web'
 
 const USAGE = `/routing setup: connect your Discord, to be mentioned in alerts
 /routing web: use that sign-in in Claude Code on the web
-/routing watch: let one computer do the checks for all of yours
+/routing watch: see or choose which of your computers does the checks
 /routing disconnect: undo it`
 const OWNER_USAGE = '/routing test: send a test alert, which pings only you'
 
@@ -44,7 +44,7 @@ const WATCH = {
   here: 'This computer does the checks for all of yours, and for the web.',
   elsewhere: 'Another computer does the checks. This one only looks at the model in use here.',
   away: 'The computer that does the checks has been silent for two hours, so this one does them too.',
-  each: 'Each of your computers does its own checks.',
+  all: 'Each of your computers does its own checks.',
 }
 
 /** What is known from here about the web, for someone who is signed in. */
@@ -83,18 +83,16 @@ async function watch($: EngineInterface, choice?: 'here' | 'all'): Promise<strin
   }
 
   if (choice === undefined) {
-    return `${WATCH[(await watchOf($)) ?? 'each']}\n\n/routing watch here: let only this computer do the checks\n/routing watch all: let each computer do its own`
+    return `${WATCH[(await watchOf($)) ?? 'all']}\n\n/routing watch here: let only this computer do the checks\n/routing watch all: let each computer do its own`
   }
 
-  const done = await chooseWatch($, me, choice)
-
-  if (done === null) {
+  if (!(await chooseWatch($, me, choice))) {
     return 'The relay could not be reached. Try /routing watch again in a moment.'
   }
 
   return choice === 'here'
-    ? `${WATCH.here} The others stop when Claude Code next starts there, or within a day. If this one is silent for two hours, they take over.`
-    : `${WATCH.each} The others start again within an hour.`
+    ? `${WATCH.here} The others hear of it within an hour, and take over if this one is silent for two.`
+    : `${WATCH.all} The others start again within an hour.`
 }
 
 async function overview($: EngineInterface, selected: string): Promise<string> {

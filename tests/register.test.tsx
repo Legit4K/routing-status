@@ -194,7 +194,11 @@ function engine(
       if (e.init?.method === 'PUT') {
         w.present.push(connection!)
 
-        if (query !== '') {
+        if (rest.env?.['CLAUDE_CODE_REMOTE'] === undefined ? query === '' : query !== '') {
+          throw new Error('only a computer has a part in who does the checks')
+        }
+
+        if (query !== '' && query !== 'watch=auto') {
           w.chosen.push(query)
         }
 
@@ -951,33 +955,28 @@ test('removing the mod without a sign-in asks nothing of the relay', async ($, o
   expect(w.gone).toEqual([])
 })
 
-/** A store that checked in so long ago that the next time is due in two minutes. */
-const DUE = { checkedIn: 120_000 - 86_400_000 }
-/** One that did half an hour ago. */
+/** A store that checked in half an hour ago. */
 const LATELY = { checkedIn: -1_800_000 }
 
-test('someone connected checks in as a session starts, unless one just did, and then once a day', async ($, on) => {
-  const w = world()
-  const clock = engine(on, M, live(), { w, relayUrl: RELAY, store: { ...ANN, ...DUE } })
-  await $.session.start(START)
-  await clock.settle()
-  expect(w.present).toEqual(['ann-token'])
-  await clock.advance(7_500_000)
-  expect(w.present).toHaveLength(1)
-})
-
-test('another session checked in half an hour ago: not again', async ($, on) => {
+test('someone connected checks in once an hour, whichever session does it', async ($, on) => {
   const w = world()
   const clock = engine(on, M, live(), { w, relayUrl: RELAY, store: { ...ANN, ...LATELY } })
   await $.session.start(START)
   await clock.settle()
-  await clock.advance(7_500_000)
+  await clock.advance(1_740_000)
   expect(w.present).toEqual([])
+  await clock.advance(120_000)
+  expect(w.present).toEqual(['ann-token'])
+  await clock.advance(3_000_000)
+  expect(w.present).toHaveLength(1)
+  await clock.advance(1_200_000)
+  expect(w.present).toHaveLength(2)
+  expect(w.chosen).toEqual([]) // it asks, and chooses nothing
 })
 
 test('nobody connected: no check-in', async ($, on) => {
   const w = world()
-  const clock = engine(on, M, live(), { w, relayUrl: RELAY, store: DUE })
+  const clock = engine(on, M, live(), { w, relayUrl: RELAY })
   await $.session.start(START)
   await clock.settle()
   await clock.advance(600_000)
@@ -1221,6 +1220,18 @@ test('nobody signed in, or on the web itself: no look at the web', async ($, on)
 
 // ---- one computer does the checks for all
 
+test('signing in here asks at once whether this is the first computer', async ($, on) => {
+  const w = world({ watch: 'here' })
+  const clock = engine(on, OPUS, live(), { w, relayUrl: RELAY, store: { ...LATELY }, models: NO_IDS })
+  await $.session.start(START)
+  await run($, 'setup')
+  w.state = 'connected'
+  await clock.advance(63_000)
+  expect(w.present).toEqual(['token-1'])
+  expect(await run($, '')).toContain('This computer does the checks for all of yours, and for the web.')
+  expect(w.webLooks).toBeGreaterThan(0)
+})
+
 test('another computer does the checks: only the model in use is looked at, and it is still reported', async ($, on) => {
   const w = world({ web: { [OPUS]: B }, watch: 'elsewhere' })
   const seen: string[] = []
@@ -1247,19 +1258,20 @@ test('another computer does the checks: only the model in use is looked at, and 
   expect(w.webLooks).toBe(looks)
 })
 
-test('/routing watch chooses this computer, which then says every hour that it is there', async ($, on) => {
-  const w = world({ watch: 'here' })
-  const clock = engine(on, OPUS, live(), { ...HOME, store: { ...HOME.store }, w })
+test('/routing watch chooses this computer, or all of them', async ($, on) => {
+  const w = world({ watch: 'elsewhere' })
+  const clock = engine(on, OPUS, live(), { ...HOME, store: { ...ANN }, w })
   await $.session.start(START)
   await clock.settle()
-  expect(await run($, 'watch')).toContain('Each of your computers does its own checks.')
+  expect(await run($, 'watch')).toContain('Another computer does the checks.')
+  w.watch = 'here'
   expect(await run($, 'watch here')).toContain('This computer does the checks for all of yours')
   expect(w.chosen).toEqual(['watch=here'])
   expect(await run($, 'watch')).toContain('This computer does the checks for all of yours')
   await clock.advance(7_500_000)
-  expect(w.present).toHaveLength(3)
+  expect(w.present).toHaveLength(4)
 
-  delete w.watch
+  w.watch = 'all'
   expect(await run($, 'watch all')).toContain('Each of your computers does its own checks.')
   expect(w.chosen).toEqual(['watch=here', 'watch=all'])
   w.presence = 0
@@ -1271,6 +1283,7 @@ test('signed out while another computer does the checks: this one is on its own 
   const w = world({ watch: 'elsewhere' })
   const seen: string[] = []
   const clock = engine(on, OPUS, live(), { w, relayUrl: RELAY, store: { ...ANN }, models: ALL, seen })
+  expect(await run($, 'watch')).toContain('Each of your computers does its own checks.') // not heard yet
   await $.session.start(START)
   await clock.settle()
   expect(seen).not.toContain(FABLE)

@@ -55,14 +55,14 @@ To enable Auto updates, type `/plugin`, go to **Marketplaces** tab with → key,
 | `/routing` | Shows the routing of each model |
 | `/routing setup` | Connects your Discord |
 | `/routing web` | Gives you the key for the web |
-| `/routing watch here` | Lets only this computer do the background checks. `/routing watch all` undoes it |
+| `/routing watch here` | Moves the background checks to this computer. With `all` instead of `here`, each computer does its own |
 | `/routing disconnect` | Signs you out, here or everywhere. Removing the mod does too, for that computer |
 
 ## What is sent to us
 
 **The mod reports routings to a channel in Dev Mode, and this cannot be turned off.** A report holds the model, the routing ID and the two effort numbers. It never holds your prompts, your code or your Claude account.
 
-- **Signed in with Discord:** the **#routing** channel mentions you by name, each time you are routed or de-routed. We keep your Discord ID, your last alert for each model and which computer does the checks, if you chose one. We keep nothing else of your account. All of it is deleted once you have disconnected or removed the mod everywhere, and after 30 days without using it. The web key counts separately; `/routing disconnect all` covers everything. To know that, the mod checks in with our relay, at most once an hour. Alerts already posted stay in the channel.
+- **Signed in with Discord:** the **#routing** channel mentions you by name, each time you are routed or de-routed. We keep your Discord ID, your last alert for each model and which of your computers does the checks. We keep nothing else of your account. All of it is deleted once you have disconnected or removed the mod everywhere, and after 30 days without using it. The web key counts separately; `/routing disconnect all` covers everything. To know that, the mod checks in with our relay, at most once an hour. Alerts already posted stay in the channel.
 - **Not signed in:** you appear as "Public user", and only for the terminal. The mod tells you this and sends nothing for the next 10m.
 
 Our relay runs on Cloudflare, which sees your IP address as any website would; we don't store it.
@@ -70,7 +70,7 @@ Our relay runs on Cloudflare, which sees your IP address as any website would; w
 ## Good to know
 
 - Opus, Fable and Sonnet are all checked, once a minute, while Claude Code is open.
-- Several computers? `/routing watch here` leaves the checks to one. The others then only look at the model you use there, and take over if that one is silent for two hours.
+- Several computers? The first one you sign in on does the checks. The others only look at the model you use there, and take over if the first is silent for two hours. With different Claude accounts, run `/routing watch all`.
 - Haiku isn't covered, because it doesn't state its effort number.
 - This is an unofficial project and not affiliated with Anthropic.
 
