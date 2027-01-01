@@ -20,39 +20,29 @@ The same answer has to come back twice. The test runs only for a model that has 
 ## Install
 
 1. Join the **Dev Mode** Discord server, where the alerts are posted: [discord.gg/devmode](https://discord.gg/devmode)
-2. In Claude Code, install the mod:
+2. On [claude.ai](https://claude.ai/customize/plugins), open **Customize > Plugins**, choose **Add > Add marketplace**, enter `Legit4K/routing-status` and turn on the mod. It then works on the web and in every terminal where you are signed in, and updates itself.
+3. Start Claude Code, run `/routing setup` and sign in with Discord. You will be mentioned whenever you are routed or de-routed. If the command isn't there yet, start one more session.
 
-   ```
-   /plugin install routing-status --marketplace https://routing-status.voxelbench.workers.dev/marketplace.json
-   ```
-
-3. Run `/routing setup` and sign in with Discord. You will be mentioned whenever you are routed or de-routed.
-
-You can skip step 3. Your status line says `routed to Opus Next` or `not routed to Opus Next` either way.
-
-### Keep it up to date
-
-Claude Code doesn't update mods like this one by itself. To turn that on, once:
-
-1. Type `/plugin` and go to the **Marketplaces** tab with the → key.
-2. Choose `legit-mods`, then **Turn on auto-update**.
-
-To update by hand instead, run these in a terminal and restart Claude Code:
-
-```
-claude plugin marketplace update legit-mods
-claude plugin update routing-status@legit-mods
-```
+You can skip step 3. Claude Code says `routed to Opus Next` or `not routed to Opus Next` either way. The sign-in is once per computer.
 
 ### Claude Code on the web
 
-The web is routed separately from the terminal, and alerts from there say "Claude Code Web".
+The web is routed separately from the terminal, and alerts from there say "Claude Code Web". It needs two settings, both in your cloud environment:
 
-1. On claude.ai, open **Customize > Plugins**, choose **Add > Add marketplace**, enter `Legit4K/routing-status` and turn on the mod. New versions then arrive by themselves.
-2. In your cloud environment's settings, allow the domain `routing-status.voxelbench.workers.dev` under **Network access**.
-3. Start a new web session, type `/routing setup` in full and sign in with Discord. It then gives you a key to save under **Environment variables**, so that later sessions stay connected.
+- **Network access:** allow the domain `routing-status.voxelbench.workers.dev`.
+- **Environment variables:** save the key that `/routing setup` gives you there, so that later sessions stay connected.
 
-Without the sign-in, nothing is posted about your web sessions.
+Type the commands in full, since the web doesn't suggest them. Without the sign-in, nothing is posted about your web sessions.
+
+### In the terminal only
+
+If you use an API key or don't want the mod on claude.ai, install it in Claude Code instead:
+
+```
+/plugin install routing-status --marketplace https://routing-status.voxelbench.workers.dev/marketplace.json
+```
+
+It doesn't update itself then. To turn that on, once, type `/plugin`, go to the **Marketplaces** tab with the → key, choose `legit-mods` and **Turn on auto-update**.
 
 ## Commands
 
