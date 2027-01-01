@@ -66,7 +66,7 @@ test('signing in: the terminal waits, the browser goes through Discord, both lea
   const done = await signIn(link, { id: ANN, username: 'ann.b' })
   assert.ok(done.text.includes('@ann.b'))
   assert.ok(done.text.includes('https://discord.gg/devmode'))
-  assert.deepEqual(await stateOf(link.token), { state: 'connected', name: 'ann.b' })
+  assert.deepEqual(await stateOf(link.token), { state: 'connected', name: 'ann.b', others: 0 })
   assert.equal(w.revoked.length, 1) // Discord's token was given back
   assert.equal((await call(w, 'GET', new URL(link.url).pathname, from())).status, 410) // and the link is used up
 })
@@ -173,6 +173,44 @@ test('the owner is known by their Discord where the key is not, once the two cam
   const cat = await connect(CAT, 'cat')
   assert.equal((await report(cat, { ...there, id: 'efefefefefefefef' })).body.reason, 'signed-in')
   assert.equal(w.posts.at(-1).content, `<@${CAT}>`)
+})
+
+const webKey = async (token: string) => call(w, 'POST', '/v1/connect/web', { ...from(), 'x-connection': token })
+const checksIn = async (token: string) => (await call(w, 'PUT', '/v1/connect', { ...from(), 'x-connection': token })).status === 200
+const leave = (token: string, all = false) => call(w, 'DELETE', `/v1/connect${all ? '?all=1' : ''}`, { ...from(), 'x-connection': token })
+
+test('a key for the web: the same person, without another sign-in, and a life of its own', async () => {
+  const here = await connect(CAT, 'cat')
+  const { status, body } = await webKey(here)
+  assert.equal(status, 200)
+  assert.match(body.token, /^[0-9a-f]{64}$/)
+  assert.notEqual(body.token, here)
+  await report(body.token, { surface: 'web', id: 'acacacacacacacac' })
+  assert.equal(w.posts.at(-1).content, `<@${CAT}>`)
+  await leave(here)
+  assert.deepEqual([await checksIn(here), await checksIn(body.token)], [false, true])
+  // A key cannot be had without a sign-in.
+  assert.equal((await webKey(here)).status, 401)
+  assert.equal((await call(w, 'POST', '/v1/connect/web', from())).status, 400)
+})
+
+test('leaving everywhere: all of a person’s devices, and nobody else’s', async () => {
+  const [one, two, ben] = [await connect(CAT, 'cat'), await connect(CAT, 'cat'), await connect(BEN, 'ben')]
+  const web = (await webKey(one)).body.token
+  assert.ok((await stateOf(one)).others >= 2)
+  assert.equal((await leave(two, true)).status, 200)
+  assert.deepEqual([await checksIn(one), await checksIn(two), await checksIn(web), await checksIn(ben)], [false, false, false, true])
+  assert.equal((await stateOf(ben)).others >= 0, true)
+})
+
+test('asking for web keys again and again leaves the newest five', async () => {
+  const here = await connect(CAT, 'cat')
+  const keys: string[] = []
+  for (let i = 0; i < 7; i++) keys.push((await webKey(here)).body.token)
+  const alive = await Promise.all(keys.map(checksIn))
+  assert.deepEqual(alive, [false, false, true, true, true, true, true])
+  assert.equal(await checksIn(here), true)
+  await leave(here, true)
 })
 
 test('disconnected: the token is worth nothing, and the mod is told instead of posting namelessly', async () => {

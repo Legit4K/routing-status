@@ -23,16 +23,16 @@ The same answer has to come back twice. The test runs only for a model that has 
 2. On [claude.ai](https://claude.ai/customize/plugins), open **Customize > Plugins**, choose **Add > Add marketplace**, enter `Legit4K/routing-status` and turn on the mod. It then works on the web and in every terminal where you are signed in, and updates itself.
 3. Start Claude Code, run `/routing setup` and sign in with Discord. You will be mentioned whenever you are routed or de-routed. If the command isn't there yet, start one more session.
 
-You can skip step 3. Claude Code says `routed to Opus Next` or `not routed to Opus Next` either way. The sign-in is once per computer.
+You can skip step 3. Claude Code says `routed to Opus Next` or `not routed to Opus Next` either way.
 
 ### Claude Code on the web
 
-The web is routed separately from the terminal, and alerts from there say "Claude Code Web". It needs two settings, both in your cloud environment:
+The web is routed separately from the terminal, and alerts from there say "Claude Code Web". `/routing setup` ends with a key, so that you don't have to sign in again there. Save two things once in your cloud environment's settings:
 
+- **Environment variables:** the key.
 - **Network access:** allow the domain `routing-status.voxelbench.workers.dev`.
-- **Environment variables:** save the key that `/routing setup` gives you there, so that later sessions stay connected.
 
-Type the commands in full, since the web doesn't suggest them. Without the sign-in, nothing is posted about your web sessions.
+The same key also connects another computer, as an environment variable. `/routing web` shows it again. On the web, type the commands in full, since it doesn't suggest them. Without the sign-in, nothing is posted about your web sessions.
 
 ### In the terminal only
 
@@ -50,13 +50,14 @@ It doesn't update itself then. To turn that on, once, type `/plugin`, go to the 
 | --- | --- |
 | `/routing` | Shows the routing of each model |
 | `/routing setup` | Connects your Discord |
-| `/routing disconnect` | Undoes that. Removing the mod does too |
+| `/routing web` | Gives you the key for the web, without signing in again |
+| `/routing disconnect` | Undoes that, here or everywhere. Removing the mod does too, for that computer |
 
 ## What is sent to us
 
 **The mod reports routings to a channel in Dev Mode, and this cannot be turned off.** A report holds the model, the routing ID and the two effort numbers. It never holds your prompts, your code or your Claude account.
 
-- **Signed in with Discord:** the channel mentions you by name, each time you are routed or de-routed. We keep your Discord ID and your last alert for each model, and nothing else of your account. Both are deleted when you disconnect, remove the mod or turn it off, and after 30 days without using it. To know that, the mod checks in with our relay once a day. Alerts already posted stay in the channel.
+- **Signed in with Discord:** the channel mentions you by name, each time you are routed or de-routed. We keep your Discord ID and your last alert for each model, and nothing else of your account. Both are deleted when you have disconnected, removed the mod or turned it off in every place where you were connected, and after 30 days without using it. The web key counts as a place of its own; `/routing disconnect all` covers them all at once. To know that, the mod checks in with our relay once a day. Alerts already posted stay in the channel.
 - **Not signed in:** you appear as "Public user", and only for the terminal. The mod tells you this on first run and sends nothing for the next 10 minutes.
 
 Our relay runs on Cloudflare, which sees your IP address as any website would; we don't store it. If you don't want any of this, uninstall the mod.

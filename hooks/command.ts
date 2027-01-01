@@ -7,11 +7,12 @@ import { report } from './deliver'
 import { ask } from './effort'
 import { connection, ownerKey, relayUrl } from './relay'
 import { watchedModels } from './server'
-import { openSetup, undoSetup } from './setup'
+import { openSetup, openWebKey, undoSetup } from './setup'
 import { trackOf } from './track'
 
 const USAGE = `/routing setup: connect your Discord, to be mentioned in alerts
-/routing disconnect: undo that`
+/routing web: use that sign-in in Claude Code on the web
+/routing disconnect: undo it`
 const OWNER_USAGE = '/routing test: send a test alert, which pings only you'
 
 async function usage($: EngineInterface): Promise<string> {
@@ -89,8 +90,14 @@ export async function runCommand($: EngineInterface, args: string, model: string
       return overview($, model)
     case 'setup':
       return openSetup($)
+    case 'web':
+      return openWebKey($)
     case 'disconnect':
       return undoSetup($)
+    case 'disconnect here':
+      return undoSetup($, 'here')
+    case 'disconnect all':
+      return undoSetup($, 'all')
     case 'test':
     case 'alerts test':
       return test($, model)

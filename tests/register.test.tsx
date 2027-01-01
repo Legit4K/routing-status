@@ -44,6 +44,10 @@ type World = {
   /** Tokens that checked in, and what the relay says to that; 0: it cannot be reached. */
   present: string[]
   presence: number
+  /** In how many other places the person is signed in; web keys handed out, and whether an old one still works. */
+  others: number
+  webKeys: number
+  keyWorks: boolean
   /** Where the person's web sessions stood, as the relay remembers it. */
   before: Record<string, object>
   copied: string[]
@@ -65,6 +69,9 @@ const world = (over: Partial<World> = {}): World => ({
   gone: [],
   present: [],
   presence: 200,
+  others: 0,
+  webKeys: 0,
+  keyWorks: true,
   before: {},
   copied: [],
   canCopy: true,
@@ -154,8 +161,18 @@ function engine(
     })
     const headers = e.init?.headers ?? {}
 
-    if (e.url === `${RELAY}/v1/connect`) {
+    if (e.url === `${RELAY}/v1/connect/web`) {
+      w.webKeys += 1
+
+      return reply(200, JSON.stringify({ token: `web-${w.webKeys}` }))
+    }
+
+    if (e.url.replace('?all=1', '') === `${RELAY}/v1/connect`) {
       const connection = headers['x-connection']
+
+      if (e.init?.method === 'PUT' && connection?.startsWith('web-')) {
+        return reply(w.keyWorks ? 200 : 401, '{}')
+      }
 
       if (e.init?.method === 'POST') {
         w.links += 1
@@ -170,12 +187,12 @@ function engine(
       }
 
       if (e.init?.method === 'DELETE') {
-        w.gone.push(connection!)
+        w.gone.push(`${connection}${e.url.endsWith('?all=1') ? ' everywhere' : ''}`)
 
         return reply(200, '{}')
       }
 
-      return reply(200, JSON.stringify({ state: w.state, ...(w.state === 'connected' && { name: 'ann' }) }))
+      return reply(200, JSON.stringify({ state: w.state, others: w.others, ...(w.state === 'connected' && { name: 'ann' }) }))
     }
 
     if (e.url === `${RELAY}/v1/state`) {
@@ -740,8 +757,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(w.closed).toEqual([])
     w.state = 'connected'
     await clock.advance(3_000)
-    expect(w.closed).toEqual(['routing-setup'])
     expect(w.logs.at(-1)).toContain('Connected as @ann')
+    const offer = await $.ui.mount({ ...SETUP, surface })
+    expect((await offer.find({ type: 'Text', text: /also use Claude Code on the web/ })) !== undefined).toBe(true)
+    await offer.press({ key: 'done' })
+    await offer.unmount()
+    expect(w.closed).toEqual(['routing-setup'])
+    expect(w.webKeys).toBe(0) // none is made for someone who doesn't want one
     expect(await run($, '')).toContain('Discord: connected as @ann.')
     expect(await run($, 'setup')).toContain('connected as @ann')
     expect(w.links).toBe(1) // no second link for someone already connected
@@ -772,6 +794,104 @@ test('/routing setup: an expired link says so', async ($, on) => {
   await clock.advance(3_000)
 
   expect(w.logs.at(-1)).toContain('has expired')
+})
+
+/** What the pane shows, and a way to act on it. */
+const pane = async ($: Engine, surface: 'terminal' | 'desktop' = 'terminal') => {
+  const ui = await $.ui.mount({ ...SETUP, surface })
+
+  return { ui, says: async (text: RegExp) => (await ui.find({ type: 'Text', text })) !== undefined }
+}
+
+test('after signing in, one press gets the web key: copied, and where it goes', async ($, on) => {
+  const w = world()
+  const clock = engine(on, M, live(), { w, relayUrl: RELAY })
+  await $.session.start(START)
+  await run($, 'setup')
+  w.state = 'connected'
+  await clock.advance(3_000)
+
+  const { ui, says } = await pane($)
+  await ui.press({ key: 'web' })
+  expect(w.webKeys).toBe(1)
+  expect(await says(/Environment variables: paste the key/)).toBe(true)
+  expect(await says(/allow relay\.example/)).toBe(true)
+  expect(await says(/Key copied/)).toBe(false)
+  await ui.press({ key: 'copy-key' })
+  expect(w.copied).toEqual(['ROUTING_STATUS_KEY=ann:web-1'])
+  expect(await says(/Key copied/)).toBe(true)
+  await ui.unmount()
+})
+
+test('/routing web gives a key of its own, and the same one again while it works', async ($, on) => {
+  const w = world()
+  engine(on, M, live(), { w, relayUrl: RELAY, store: { ...ANN, checkedIn: 0 } })
+  await $.session.start(START)
+
+  const key = async () => {
+    const said = await run($, 'web')
+    expect(said).toContain('ready in the pane')
+    expect(said.includes('web-')).toBe(false) // never in the conversation
+    const { ui } = await pane($)
+    await ui.press({ key: 'copy-key' })
+    await ui.unmount()
+
+    return w.copied.at(-1)
+  }
+  expect(await key()).toBe('ROUTING_STATUS_KEY=ann:web-1')
+  expect(await key()).toBe('ROUTING_STATUS_KEY=ann:web-1')
+  w.keyWorks = false // it was deleted, by /routing disconnect all on another computer
+  expect(await key()).toBe('ROUTING_STATUS_KEY=ann:web-2')
+})
+
+test('/routing web without a sign-in starts the setup, and without a pane says so', async ($, on) => {
+  const w = world()
+  engine(on, M, live(), { w, relayUrl: RELAY })
+  await $.session.start(START)
+  expect(await run($, 'web')).toContain(`${RELAY}/connect/link1`)
+})
+
+test('/routing web where no pane can open makes no key', async ($, on) => {
+  const w = world()
+  engine(on, M, live(), { w, relayUrl: RELAY, hasPanes: false, store: ANN })
+  await $.session.start(START)
+  expect(await run($, 'web')).toContain('none can open here')
+  expect(w.webKeys).toBe(0)
+})
+
+test('/routing web on the web shows the key that is in use', async ($, on) => {
+  const w = world()
+  engine(on, M, live(), { ...THERE, w, env: KEYED })
+  await $.session.start(START)
+  await run($, 'web')
+  const { ui } = await pane($, 'desktop')
+  await ui.press({ key: 'copy-key' })
+  await ui.unmount()
+  expect(w.copied).toEqual([KEY])
+  expect(w.webKeys).toBe(0)
+})
+
+test('/routing disconnect asks when there are other places, and does what was chosen', async ($, on) => {
+  const w = world({ others: 2 })
+  engine(on, M, live(), { w, relayUrl: RELAY, store: ANN })
+  await $.session.start(START)
+
+  const said = await run($, 'disconnect')
+  expect(said).toContain('2 other places')
+  expect(said).toContain('/routing disconnect all')
+  expect(w.gone).toEqual([])
+  expect(await run($, 'disconnect here')).toContain('Other places stay connected')
+  expect(w.gone).toEqual(['ann-token'])
+})
+
+test('/routing disconnect all leaves everywhere', async ($, on) => {
+  const w = world({ others: 2 })
+  engine(on, M, live(), { w, relayUrl: RELAY, store: ANN })
+  await $.session.start(START)
+
+  expect(await run($, 'disconnect all')).toContain('deleted your Discord ID')
+  expect(w.gone).toEqual(['ann-token everywhere'])
+  expect(await run($, '')).toContain('Discord: not connected')
 })
 
 test('/routing disconnect tells the relay and forgets the account', async ($, on) => {

@@ -56,6 +56,7 @@ export async function connection($: EngineInterface): Promise<Connection | undef
 export async function forget($: EngineInterface): Promise<void> {
   const me = await connection($)
   await $.store.delete('connection')
+  await $.store.delete('webKey')
 
   if (me !== undefined) {
     await $.store.set('spentKey', me.token)
@@ -119,9 +120,50 @@ export async function checkLink($: EngineInterface, token: string): Promise<'pen
   return now
 }
 
-/** Undoes the signing in on both sides; false when the relay could not be told. */
-export async function disconnect($: EngineInterface, { token }: Connection, timeoutMs?: number): Promise<boolean> {
-  const reply = await ask($, 'DELETE', '/v1/connect', { 'x-connection': token }, undefined, timeoutMs)
+/** In how many other places the person is signed in; null when the relay does not say. */
+export async function otherPlaces($: EngineInterface, { token }: Connection): Promise<number | null> {
+  const reply = await ask($, 'GET', '/v1/connect', { 'x-connection': token })
+
+  return reply?.status === 200 && typeof reply.body.others === 'number' ? reply.body.others : null
+}
+
+/**
+ * The person's key for the web. On the web it is the sign-in itself; elsewhere it is
+ * one of its own, so that it outlives this computer's. Null when there is none to be had.
+ */
+export async function webKey($: EngineInterface): Promise<Connection | null> {
+  const me = await connection($)
+
+  if (me === undefined || (await isWeb($))) {
+    return me ?? null
+  }
+
+  const kept = await $.store.get('webKey')
+
+  if (typeof kept === 'string' && (await ask($, 'PUT', '/v1/connect', { 'x-connection': kept }))?.status === 200) {
+    return { token: kept, name: me.name }
+  }
+
+  const reply = await ask($, 'POST', '/v1/connect/web', { 'x-connection': me.token })
+  const token = reply?.status === 200 ? reply.body.token : undefined
+
+  if (typeof token !== 'string') {
+    return null
+  }
+
+  await $.store.set('webKey', token)
+
+  return { token, name: me.name }
+}
+
+/** Undoes the signing in on both sides, here or in every place; false when the relay could not be told. */
+export async function disconnect(
+  $: EngineInterface,
+  { token }: Connection,
+  { isAll = false, timeoutMs }: { isAll?: boolean; timeoutMs?: number } = {},
+): Promise<boolean> {
+  const path = `/v1/connect${isAll ? '?all=1' : ''}`
+  const reply = await ask($, 'DELETE', path, { 'x-connection': token }, undefined, timeoutMs)
 
   if (reply?.status !== 200) {
     return false
@@ -178,7 +220,7 @@ export async function sayGoodbye($: EngineInterface): Promise<void> {
   const me = await connection($)
 
   if (me !== undefined) {
-    await disconnect($, me, GOODBYE_MS)
+    await disconnect($, me, { timeoutMs: GOODBYE_MS })
   }
 }
 

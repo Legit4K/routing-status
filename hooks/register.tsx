@@ -277,7 +277,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'routing',
       description: 'Shows your routing and connects your Discord for alerts',
-      argumentHint: '[setup | disconnect]',
+      argumentHint: '[setup | web | disconnect]',
       immediate: true,
     })
     await check($)

@@ -6,12 +6,13 @@ import type { EngineInterface, RenderElement, RenderInput } from 'claude-code'
 
 import type { SetupView } from '../types'
 import { INVITE } from './alert'
-import { checkLink, connection, disconnect, isWeb, keyLine, openLink, relayUrl } from './relay'
+import { checkLink, connection, disconnect, isWeb, keyLine, openLink, otherPlaces, relayUrl, webKey } from './relay'
 
 export const SETUP_PANE = 'routing-setup'
+const PANE = { id: SETUP_PANE, focus: true, closeOnEscape: true, holdToasts: true, rows: 12 } as const
 const ASK_EVERY_MS = 3_000
 
-const setup = atom({ plugin: 'routing-status', key: 'setup' } as const, null, { shape: 'setup-3' })
+const setup = atom({ plugin: 'routing-status', key: 'setup' } as const, null, { shape: 'setup-4' })
 
 /** The link being waited for. A newer one, or Skip, ends the waiting for an older one. */
 let awaited: string | undefined
@@ -24,7 +25,7 @@ export async function openSetup($: EngineInterface): Promise<string> {
   const me = await connection($)
 
   if (me !== undefined) {
-    return `Your Discord is connected as @${me.name}: you are mentioned in Dev Mode (${INVITE}) when you are routed or de-routed.\nTo undo that: /routing disconnect`
+    return `Your Discord is connected as @${me.name}: you are mentioned in Dev Mode (${INVITE}) when you are routed or de-routed.\nClaude Code on the web too: /routing web\nTo undo that: /routing disconnect`
   }
 
   const link = await openLink($)
@@ -36,8 +37,8 @@ export async function openSetup($: EngineInterface): Promise<string> {
   const { url, code, token } = link
   awaited = token
   await update($, setup, (): SetupView => ({ step: 'sign-in', url, code }))
-  await $.ui.open({ id: SETUP_PANE, title: 'Connect your Discord', focus: true, closeOnEscape: true, holdToasts: true, rows: 11 })
-  void wait($, token)
+  await $.ui.open({ ...PANE, title: 'Connect your Discord' })
+  void wait($, token).catch(() => undefined) // cut off when the mod is unloaded
 
   // Also said here: a pane may have no room for the link, or not open at all.
   return `Connect your Discord to be mentioned when you are routed or de-routed.
@@ -60,30 +61,38 @@ async function wait($: EngineInterface, token: string): Promise<void> {
 
   awaited = undefined
 
-  // On the web the next session would not know: the pane stays, with a line to keep.
-  if (state !== 'expired' && (await isWeb($))) {
-    await update($, setup, (): SetupView => ({ step: 'keep', line: keyLine(state), name: state.name }))
-    $.ui.log(`Connected as @${state.name} for this session. To stay connected on the web, follow the step in the pane.`)
+  if (state === 'expired') {
+    await $.ui.close({ id: SETUP_PANE }).catch(() => undefined)
+    $.ui.log('The sign-in link has expired. Run /routing setup for a new one.')
 
     return
   }
 
-  await $.ui.close({ id: SETUP_PANE }).catch(() => undefined)
+  // On the web the next session would not know: the pane stays, with a line to keep.
+  if (await isWeb($)) {
+    await showKey($)
+    $.ui.log(`Connected as @${state.name} for this session. To stay connected on the web, follow the steps in the pane.`)
+
+    return
+  }
+
+  await update($, setup, (): SetupView => ({ step: 'offer', name: state.name }))
   $.ui.log(
-    state === 'expired'
-      ? 'The sign-in link has expired. Run /routing setup for a new one.'
-      : `Connected as @${state.name}. You will be mentioned in Dev Mode when you are routed or de-routed.`,
+    `Connected as @${state.name}. You will be mentioned in Dev Mode when you are routed or de-routed. To connect Claude Code on the web too: /routing web`,
   )
 }
 
 /** Copies the key; where the app does not allow that, shows it to be copied by hand. */
 async function copyKey($: EngineInterface, line: string, surface: 'terminal' | 'desktop' | 'vscode' | 'mobile'): Promise<void> {
   const { isCopied } = await $.ui.copy({ text: line, surface }).catch(() => ({ isCopied: false }))
+  const copy = isCopied ? ('done' as const) : ('by-hand' as const)
+  // Said in the pane: it holds back pop-ups while it is open.
+  await update($, setup, now => (now?.step === 'keep' ? { ...now, copy } : now))
+}
 
-  if (isCopied) {
-    $.ui.toast('Key copied.')
-  } else {
-    await update($, setup, now => (now?.step === 'keep' ? { ...now, isShown: true as const } : now))
+async function offerTaken($: EngineInterface): Promise<void> {
+  if (!(await showKey($))) {
+    $.ui.log('The relay could not be reached. Try /routing web in a moment.')
   }
 }
 
@@ -97,18 +106,69 @@ async function skip($: EngineInterface): Promise<void> {
   )
 }
 
-export async function undoSetup($: EngineInterface): Promise<string> {
+/** /routing web: the key that connects web sessions, for someone signed in here. */
+export async function openWebKey($: EngineInterface): Promise<string> {
+  if ((await connection($)) === undefined) {
+    return openSetup($)
+  }
+
+  const { isPlaced } = await $.ui.open({ ...PANE, title: 'Claude Code on the web' })
+
+  if (!isPlaced) {
+    return 'The key is shown in a pane, and none can open here. Run /routing web in a terminal window or on claude.ai/code.'
+  }
+
+  return (await showKey($))
+    ? 'Your web key is ready in the pane. It connects Claude Code on the web without another sign-in.'
+    : 'The relay could not be reached. Try /routing web again in a moment.'
+}
+
+async function showKey($: EngineInterface): Promise<boolean> {
+  const key = await webKey($)
+
+  if (key === null) {
+    await $.ui.close({ id: SETUP_PANE }).catch(() => undefined)
+
+    return false
+  }
+
+  const domain = (await relayUrl($)).replace(/^https?:\/\//, '')
+  await update($, setup, (): SetupView => ({ step: 'keep', line: keyLine(key), name: key.name, domain }))
+
+  return true
+}
+
+const NOT_REACHED = 'The relay could not be reached, so you are still connected. Try again in a moment.'
+
+/** `where`: this place alone, or every one; asked for when there is more than one. */
+export async function undoSetup($: EngineInterface, where?: 'here' | 'all'): Promise<string> {
   const me = await connection($)
 
   if (me === undefined) {
     return 'No Discord is connected. Connect yours: /routing setup'
   }
 
+  const others = where === undefined ? await otherPlaces($, me) : 0
+
+  if (others === null) {
+    return NOT_REACHED
+  }
+
+  if (others > 0) {
+    return `You are also connected in ${others === 1 ? 'one other place' : `${others} other places`}, such as the web or another computer.
+/routing disconnect here: only this one
+/routing disconnect all: everywhere, which deletes your Discord ID`
+  }
+
+  if (!(await disconnect($, me, { isAll: where === 'all' }))) {
+    return NOT_REACHED
+  }
+
   const alsoThere = (await isWeb($)) ? ' You can take ROUTING_STATUS_KEY out of your cloud environment.' : ''
 
-  return (await disconnect($, me))
-    ? `Disconnected @${me.name}, and the relay has deleted your Discord ID. Alerts already posted stay in the channel.${alsoThere}`
-    : 'The relay could not be reached, so you are still connected. Try again in a moment.'
+  return where === 'here'
+    ? `Disconnected @${me.name} here. Other places stay connected.${alsoThere}`
+    : `Disconnected @${me.name}, and the relay has deleted your Discord ID. Alerts already posted stay in the channel.${alsoThere}`
 }
 
 export async function drawSetup($: EngineInterface, e: RenderInput<'Pane'>): Promise<RenderElement> {
@@ -122,18 +182,39 @@ export async function drawSetup($: EngineInterface, e: RenderInput<'Pane'>): Pro
   if (view.step === 'keep') {
     return (
       <Box flexDirection="column" gap={1}>
-        <Text>Connected as @{view.name}. Web sessions forget this, so save it once:</Text>
+        <Text>Web sessions forget who you are, so save your key there once, @{view.name}.</Text>
+        <Text>In the settings of your cloud environment, on claude.ai/code:</Text>
         <Text>
-          <Text dimColor>1 </Text>Copy your key. It only allows alerts about you, but keep it to yourself.
+          <Text dimColor>1 </Text>Environment variables: paste the key.
         </Text>
         <Text>
-          <Text dimColor>2 </Text>Open your cloud environment's settings and paste it under Environment variables.
+          <Text dimColor>2 </Text>Network access: allow {view.domain}
         </Text>
-        <Text dimColor>New sessions then start connected.</Text>
-        {view.isShown === true && <Text>{view.line}</Text>}
+        <Text dimColor>New web sessions then start connected. The key only allows alerts about you, but keep it to yourself.</Text>
+        {view.copy === 'done' && <Text color="success">Key copied. Paste it there now.</Text>}
+        {view.copy === 'by-hand' && <Text>{view.line}</Text>}
         <Box flexDirection="row" gap={1}>
           <Button key="copy-key" variant="primary" autoFocus onPress={press => void copyKey($, view.line, press.surface)}>
             Copy key
+          </Button>
+          <Button key="done" onPress={() => void $.ui.close({ id: SETUP_PANE })}>
+            Done
+          </Button>
+        </Box>
+      </Box>
+    )
+  }
+
+  if (view.step === 'offer') {
+    return (
+      <Box flexDirection="column" gap={1}>
+        <Text>
+          Connected as <Text weight="bold">@{view.name}</Text>.
+        </Text>
+        <Text>Do you also use Claude Code on the web? It can share this sign-in.</Text>
+        <Box flexDirection="row" gap={1}>
+          <Button key="web" variant="primary" autoFocus onPress={() => void offerTaken($)}>
+            Set up the web too
           </Button>
           <Button key="done" onPress={() => void $.ui.close({ id: SETUP_PANE })}>
             Done

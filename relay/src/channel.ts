@@ -23,13 +23,15 @@ export type Outcome = { isDelivered: boolean; posted: boolean; reason: string }
 /** A sign-in under way: `name` once Discord has said who it is. */
 type Link = { code: string; token: string; until: number; name?: string }
 /** Who is signed in on one computer, and when it last said that it is still in use. */
-type Connection = { user: string; at: number }
+type Connection = { user: string; at: number; isWeb?: true }
 /** News about one variant: posted at `until`, for those who came after the last message. */
 type Gathering = { report: Report; users: string[]; until: number; images: string; tries: number }
 
 const LINK_MS = 600_000
 const DAY_MS = 86_400_000
 const KEEP_DAYS = 30
+/** Web keys one person may have; asking for another drops the oldest. */
+const WEB_KEYS = 5
 /** As many keys as storage deletes in one go. */
 const BATCH = 128
 /** Discord takes 2000 characters, and each mention has about 23. */
@@ -91,13 +93,41 @@ export class Channel extends DurableObject<ChannelEnv> {
     return true
   }
 
-  async stateOf(token: string): Promise<{ state: 'pending' | 'connected' | 'expired'; name?: string }> {
+  /** Every place where a person is signed in, the longest unheard of first. */
+  private async placesOf(user: string): Promise<[key: string, connection: Connection][]> {
+    const all = await this.ctx.storage.list<Connection>({ prefix: 'user:' })
+
+    return [...all].filter(([, connection]) => connection.user === user).sort(([, a], [, b]) => a.at - b.at)
+  }
+
+  /** Another sign-in for the same person, to be used on the web; false when `token` is none itself. */
+  async addWebKey(token: string, key: string): Promise<boolean> {
+    return this.inTurn(async () => {
+      const user = await this.userOf(token)
+
+      if (user === null) {
+        return false
+      }
+
+      const keys = (await this.placesOf(user)).filter(([, { isWeb }]) => isWeb === true).map(([place]) => place)
+      await this.ctx.storage.delete(keys.slice(0, Math.max(0, keys.length - WEB_KEYS + 1)))
+      await this.ctx.storage.put(`user:${key}`, { user, at: Date.now(), isWeb: true } satisfies Connection)
+      await this.planSweep()
+
+      return true
+    })
+  }
+
+  /** `others`: in how many other places the same person is signed in. */
+  async stateOf(token: string): Promise<{ state: 'pending' | 'connected' | 'expired'; name?: string; others?: number }> {
+    const user = await this.userOf(token)
+    const others = user === null ? undefined : (await this.placesOf(user)).length - 1
     const id = await this.ctx.storage.get<string>(`wait:${token}`)
     const link = id === undefined ? undefined : await this.link(id)
 
     return link?.name !== undefined
-      ? { state: 'connected', name: link.name }
-      : { state: link === undefined ? 'expired' : 'pending' }
+      ? { state: 'connected', name: link.name, others: others ?? 0 }
+      : { state: link === undefined ? 'expired' : 'pending', ...(others !== undefined && { others }) }
   }
 
   async userOf(token: string): Promise<string | null> {
@@ -140,7 +170,8 @@ export class Channel extends DurableObject<ChannelEnv> {
     const keep = Number(this.env.KEEP_MS) || KEEP_DAYS * DAY_MS
     const all = [...(await this.ctx.storage.list<Connection>({ prefix: 'user:' }))]
     const gone = all.filter(([, connection]) => now - connection.at >= keep)
-    const keys = gone.flatMap(([key, { user }]) => [key, `recent:${user}`])
+    const left = new Set(all.filter(([, connection]) => now - connection.at < keep).map(([, { user }]) => user))
+    const keys = gone.flatMap(([key, { user }]) => (left.has(user) ? [key] : [key, `recent:${user}`]))
 
     for (let i = 0; i < keys.length; i += BATCH) {
       await this.ctx.storage.delete(keys.slice(i, i + BATCH))
@@ -158,9 +189,21 @@ export class Channel extends DurableObject<ChannelEnv> {
     return next
   }
 
-  async disconnect(token: string): Promise<void> {
-    const connection = await this.ctx.storage.get<Connection>(`user:${token}`)
-    await this.ctx.storage.delete([`user:${token}`, ...(connection === undefined ? [] : [`recent:${connection.user}`])])
+  /** Forgets one place, or all of that person's. What is remembered about their alerts goes with the last one. */
+  async disconnect(token: string, isAll: boolean): Promise<void> {
+    const user = await this.userOf(token)
+
+    if (user === null) {
+      return
+    }
+
+    const places = (await this.placesOf(user)).map(([place]) => place)
+    const gone = isAll ? places : [`user:${token}`]
+    const keys = gone.length === places.length ? [...gone, `recent:${user}`] : gone
+
+    for (let i = 0; i < keys.length; i += BATCH) {
+      await this.ctx.storage.delete(keys.slice(i, i + BATCH))
+    }
   }
 
   // ---- reports

@@ -121,8 +121,9 @@ async function report(request: Request, env: Env, origin: string): Promise<Respo
 }
 
 /** The mod's side of signing in: start, ask how it went, say that it is still in use, undo. */
-async function connect(request: Request, env: Env, origin: string): Promise<Response> {
+async function connect(request: Request, env: Env, url: URL): Promise<Response> {
   const channel = channelOf(env)
+  const { origin } = url
 
   if (request.method === 'POST') {
     if (!(await isWithin(env.LIMIT, request))) {
@@ -146,7 +147,7 @@ async function connect(request: Request, env: Env, origin: string): Promise<Resp
   }
 
   if (request.method === 'DELETE') {
-    await channel.disconnect(connection)
+    await channel.disconnect(connection, url.searchParams.has('all'))
 
     return answer(200, {})
   }
@@ -156,6 +157,29 @@ async function connect(request: Request, env: Env, origin: string): Promise<Resp
   }
 
   return request.method === 'GET' ? answer(200, { ...(await channel.stateOf(connection)) }) : answer(405, { error: 'not that' })
+}
+
+/** A key for the web, for someone who is signed in already. */
+async function webKey(request: Request, env: Env): Promise<Response> {
+  if (request.method !== 'POST') {
+    return answer(405, { error: 'POST only' })
+  }
+
+  if (!(await isWithin(env.LIMIT, request))) {
+    return tooMany()
+  }
+
+  const connection = await connectionOf(request)
+
+  if (connection === null) {
+    return answer(400, { error: 'no connection' })
+  }
+
+  const token = hex(crypto.getRandomValues(new Uint8Array(32)))
+
+  return (await channelOf(env).addWebKey(connection, await digest(token)))
+    ? answer(200, { token })
+    : answer(401, { error: 'not connected' })
 }
 
 /** Where a person's web sessions stood, for a new one to carry on from. */
@@ -252,7 +276,11 @@ export default {
     }
 
     if (pathname === '/v1/connect') {
-      return connect(request, env, origin)
+      return connect(request, env, url)
+    }
+
+    if (pathname === '/v1/connect/web') {
+      return webKey(request, env)
     }
 
     return pathname.startsWith('/connect/') ? signIn(request, env, url) : answer(404, { error: 'not found' })
