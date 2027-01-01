@@ -153,7 +153,9 @@ async function connect(request: Request, env: Env, url: URL): Promise<Response> 
   }
 
   if (request.method === 'PUT') {
-    return (await channel.checkIn(connection)) ? answer(200, {}) : answer(401, { error: 'not connected' })
+    const role = await channel.checkIn(connection, url.searchParams.get('watch'))
+
+    return role === null ? answer(401, { error: 'not connected' }) : answer(200, { ...role })
   }
 
   return request.method === 'GET' ? answer(200, { ...(await channel.stateOf(connection)) }) : answer(405, { error: 'not that' })

@@ -5,13 +5,16 @@ import type { EngineInterface } from 'claude-code'
 import { inOrder, parseModel } from './alert'
 import { report } from './deliver'
 import { ask } from './effort'
-import { connection, ownerKey, relayUrl } from './relay'
+import { chooseWatch, connection, isWeb, ownerKey, relayUrl, routedBefore, watchOf } from './relay'
+import type { Watch } from './relay'
 import { watchedModels } from './server'
 import { openSetup, openWebKey, undoSetup } from './setup'
 import { trackOf } from './track'
+import { farOf } from './web'
 
 const USAGE = `/routing setup: connect your Discord, to be mentioned in alerts
 /routing web: use that sign-in in Claude Code on the web
+/routing watch: let one computer do the checks for all of yours
 /routing disconnect: undo it`
 const OWNER_USAGE = '/routing test: send a test alert, which pings only you'
 
@@ -37,17 +40,83 @@ async function lineFor($: EngineInterface, model: string): Promise<string> {
     : `${name}: standard.`
 }
 
+const WATCH = {
+  here: 'This computer does the checks for all of yours, and for the web.',
+  elsewhere: 'Another computer does the checks. This one only looks at the model in use here.',
+  away: 'The computer that does the checks has been silent for two hours, so this one does them too.',
+  each: 'Each of your computers does its own checks.',
+}
+
+/** What is known from here about the web, for someone who is signed in. */
+async function webLines($: EngineInterface, role: Watch | undefined): Promise<string[]> {
+  const routed = await routedBefore($)
+  const models = inOrder([...new Set([...(await watchedModels($)), ...Object.keys(routed ?? {})])])
+  const lines = await Promise.all(
+    models.map(async model => {
+      const name = parseModel(model)?.name ?? model
+      const was = routed?.[model]
+      const { seen } = await farOf($, model)
+
+      return was !== undefined
+        ? [`${name}: routed (${was.id}). Effort at xhigh ${was.effort}, normally ${was.standard}.`]
+        : seen === undefined || seen.missingSince !== undefined || role === 'elsewhere'
+          ? []
+          : [`${name}: has routing ID ${seen.id}. Open a web session to see whether it is real.`]
+    }),
+  )
+
+  const known = lines.flat()
+  const none = routed === null ? 'Not known, the relay could not be reached.' : 'No routing known.'
+
+  return ['', 'Claude Code Web', ...(known.length > 0 ? known : [none])]
+}
+
+async function watch($: EngineInterface, choice?: 'here' | 'all'): Promise<string> {
+  const me = await connection($)
+
+  if (await isWeb($)) {
+    return 'Web sessions always look after themselves. Run this on the computer that should do the checks.'
+  }
+
+  if (me === undefined) {
+    return 'Your computers know of each other through your Discord sign-in. Run /routing setup first.'
+  }
+
+  if (choice === undefined) {
+    return `${WATCH[(await watchOf($)) ?? 'each']}\n\n/routing watch here: let only this computer do the checks\n/routing watch all: let each computer do its own`
+  }
+
+  const done = await chooseWatch($, me, choice)
+
+  if (done === null) {
+    return 'The relay could not be reached. Try /routing watch again in a moment.'
+  }
+
+  return choice === 'here'
+    ? `${WATCH.here} The others stop when Claude Code next starts there, or within a day. If this one is silent for two hours, they take over.`
+    : `${WATCH.each} The others start again within an hour.`
+}
+
 async function overview($: EngineInterface, selected: string): Promise<string> {
-  const models = inOrder([...new Set([selected, ...(await watchedModels($))])])
+  const role = await watchOf($)
+  // What another computer looks after is not known here.
+  const others = role === 'elsewhere' ? [] : await watchedModels($)
+  const models = inOrder([...new Set([selected, ...others])])
   const lines = await Promise.all(models.map(model => lineFor($, model)))
 
   if ((await relayUrl($)) !== '') {
     const me = await connection($)
+
+    if (me !== undefined && !(await isWeb($))) {
+      lines.push(...(await webLines($, role)))
+    }
+
     const last = (await $.store.get('central')) as { note: string } | undefined
     const queued = (await Promise.all(models.map(model => trackOf($, model)))).flatMap(track => track.queue).length
     lines.push(
       '',
       me === undefined ? 'Discord: not connected, so alerts mention nobody.' : `Discord: connected as @${me.name}.`,
+      ...(role === undefined ? [] : [WATCH[role]]),
       ...(last === undefined ? [] : [`Last alert: ${last.note}.`]),
       ...(queued === 0 ? [] : [`Alerts waiting to be sent: ${queued}.`]),
     )
@@ -92,6 +161,12 @@ export async function runCommand($: EngineInterface, args: string, model: string
       return openSetup($)
     case 'web':
       return openWebKey($)
+    case 'watch':
+      return watch($)
+    case 'watch here':
+      return watch($, 'here')
+    case 'watch all':
+      return watch($, 'all')
     case 'disconnect':
       return undoSetup($)
     case 'disconnect here':

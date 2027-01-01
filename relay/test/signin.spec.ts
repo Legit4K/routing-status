@@ -7,13 +7,15 @@ import type { World } from './relay.ts'
 const GATHER = 1500
 /** 30 days, in here. Longer than any other test needs a sign-in. */
 const KEEP = 9000
+/** Two hours, in here. */
+const AWAY = 1200
 let w: World
 let ip = 0
 /** Each caller has an address of their own. */
 const from = () => ({ 'cf-connecting-ip': `10.0.0.${++ip}` })
 
 before(async () => {
-  w = await start({ GATHER_MS: String(GATHER), KEEP_MS: String(KEEP), SWEEP_MS: '400' })
+  w = await start({ GATHER_MS: String(GATHER), KEEP_MS: String(KEEP), SWEEP_MS: '400', AWAY_MS: String(AWAY) })
 }, { timeout: 40_000 })
 after(() => w.stop())
 
@@ -218,6 +220,31 @@ test('asking for web keys again and again leaves the newest five', async () => {
   assert.deepEqual(alive, [false, false, true, true, true, true, true])
   assert.equal(await checksIn(here), true)
   await leave(here, true)
+})
+
+/** Checks in, perhaps with a choice of who does the checks; says what this place is told. */
+const watch = async (token: string, choice?: string) =>
+  (await call(w, 'PUT', `/v1/connect${choice ? `?watch=${choice}` : ''}`, { ...from(), 'x-connection': token })).body.watch
+
+test('one computer does the checks for the others, until it is silent, gone, or everyone is to do it again', async () => {
+  const [one, two, ben] = [await connect(CAT, 'cat'), await connect(CAT, 'cat'), await connect(BEN, 'ben')]
+  assert.deepEqual([await watch(one), await watch(two)], [undefined, undefined])
+  assert.equal(await watch(one, 'here'), 'here')
+  assert.deepEqual([await watch(one), await watch(two), await watch(ben)], ['here', 'elsewhere', undefined])
+  // Another one takes over; anything else asked for changes nothing.
+  assert.equal(await watch(two, 'here'), 'here')
+  assert.equal(await watch(one, 'sideways'), 'elsewhere')
+  await wait(AWAY * 1.5)
+  assert.equal(await watch(one), 'away')
+  assert.deepEqual([await watch(two), await watch(one)], ['here', 'elsewhere'])
+  await leave(two)
+  assert.equal(await watch(one), undefined)
+  await watch(one, 'here')
+  assert.equal(await watch(one, 'all'), undefined)
+  // The web looks after itself: its key cannot be the one.
+  const web = (await webKey(one)).body.token
+  assert.equal(await watch(web, 'here'), undefined)
+  await leave(one, true)
 })
 
 test('disconnected: the token is worth nothing, and the mod is told instead of posting namelessly', async () => {

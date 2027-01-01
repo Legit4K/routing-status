@@ -59,7 +59,7 @@ async function mayReport($: EngineInterface, now: number): Promise<boolean> {
 
 export async function report(
   $: EngineInterface,
-  { event, model, id, effort, standard }: Omit<Alert, 'event'> & { event: Alert['event'] | 'test' },
+  { event, model, id, effort, standard, surface }: Omit<Alert, 'event'> & { event: Alert['event'] | 'test' },
 ): Promise<{ isDone: boolean; note: string }> {
   const key = await ownerKey($)
   const me = await connection($)
@@ -73,7 +73,7 @@ export async function report(
     id,
     effort,
     standard,
-    ...((await isWeb($)) && { surface: 'web' }),
+    ...((surface === 'web' || (await isWeb($))) && { surface: 'web' }),
   })
 
   if (reply === null) {

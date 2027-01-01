@@ -56,13 +56,20 @@ test('everyone signed in hears each time about themselves, whoever was routed be
   assert.deepEqual(play([[0, on(), ANN], [0, on(), BEN], [1, off(), ANN], [2, on(), ANN]]), Array(4).fill('post+person'))
 })
 
-test('the same news about the same person within 10 minutes is said once', () => {
+test('the same news about the same person is said once, however many computers they have', () => {
   assert.deepEqual(play([[0, on(), ANN], [2 * MIN, on(), ANN], [3 * MIN, off(), ANN], [4 * MIN, on(), ANN]]), [
     'post+person', 'repeat', 'post+person', 'post+person',
   ])
-  assert.deepEqual(play([[0, on(), OWNER], [MIN, on(), OWNER], [11 * MIN, on(), OWNER]]), ['post+role+person', 'repeat', 'post+person'])
+  // A second computer that is switched on hours or days later finds the same.
+  assert.deepEqual(play([[0, on(), OWNER], [MIN, on(), OWNER], [0.5, on(), OWNER], [3, on(), OWNER]]), ['post+role+person', 'repeat', 'repeat', 'repeat'])
   // News about another model in between does not make it new.
   assert.deepEqual(play([[0, on(), ANN], [MIN, on(B, 'claude-sonnet-5-6'), ANN], [2 * MIN, on(), ANN]]), ['post+person', 'post+person', 'repeat'])
+})
+
+test('a computer that slept through a routing does not say again that an older one has ended', () => {
+  assert.deepEqual(play([[0, on(), ANN], [1, on(B), ANN], [2, off(B), ANN], [3, off(A), ANN], [4, on(A), ANN]]), [
+    'post+person', 'post+person', 'post+person', 'repeat', 'post+person',
+  ])
 })
 
 test('one person has a daily limit; the owner has none', () => {

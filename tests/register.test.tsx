@@ -48,8 +48,14 @@ type World = {
   others: number
   webKeys: number
   keyWorks: boolean
-  /** Where the person's web sessions stood, as the relay remembers it. */
-  before: Record<string, object>
+  /** Where the person's web sessions stood, as the relay remembers it; null: it cannot say. */
+  before: Record<string, object> | null
+  /** The routing IDs the web has, by model, and how often a terminal looked. */
+  web: Record<string, string>
+  webLooks: number
+  /** Which computer does the checks, as the relay says at each check-in, and what it was asked for. */
+  watch?: string
+  chosen: string[]
   copied: string[]
   canCopy: boolean
   logs: string[]
@@ -73,6 +79,9 @@ const world = (over: Partial<World> = {}): World => ({
   webKeys: 0,
   keyWorks: true,
   before: {},
+  web: {},
+  webLooks: 0,
+  chosen: [],
   copied: [],
   canCopy: true,
   logs: [],
@@ -167,7 +176,9 @@ function engine(
       return reply(200, JSON.stringify({ token: `web-${w.webKeys}` }))
     }
 
-    if (e.url.replace('?all=1', '') === `${RELAY}/v1/connect`) {
+    const [path, query = ''] = e.url.split('?')
+
+    if (path === `${RELAY}/v1/connect`) {
       const connection = headers['x-connection']
 
       if (e.init?.method === 'PUT' && connection?.startsWith('web-')) {
@@ -183,7 +194,11 @@ function engine(
       if (e.init?.method === 'PUT') {
         w.present.push(connection!)
 
-        return w.presence === 0 ? { deny: 'unreachable' } : reply(w.presence, '{}')
+        if (query !== '') {
+          w.chosen.push(query)
+        }
+
+        return w.presence === 0 ? { deny: 'unreachable' } : reply(w.presence, JSON.stringify({ watch: w.watch }))
       }
 
       if (e.init?.method === 'DELETE') {
@@ -196,7 +211,7 @@ function engine(
     }
 
     if (e.url === `${RELAY}/v1/state`) {
-      return reply(200, JSON.stringify({ routed: w.before }))
+      return w.before === null ? { deny: 'unreachable' } : reply(200, JSON.stringify({ routed: w.before }))
     }
 
     if (e.url.startsWith(RELAY)) {
@@ -220,6 +235,14 @@ function engine(
     }
 
     const asked = /model=([\w.-]+)/.exec(e.url)?.[1] ?? ''
+
+    // A terminal that looks at the web.
+    if (e.url.includes('entrypoint=remote') && rest.env?.['CLAUDE_CODE_REMOTE'] === undefined) {
+      w.webLooks += 1
+      const atis = w.web[asked]
+
+      return reply(200, JSON.stringify({ client_data: atis === undefined ? {} : { atis } }))
+    }
 
     if (rest.models !== undefined && asked !== session.model && asked in rest.models) {
       seen.push(asked)
@@ -930,16 +953,26 @@ test('removing the mod without a sign-in asks nothing of the relay', async ($, o
 
 /** A store that checked in so long ago that the next time is due in two minutes. */
 const DUE = { checkedIn: 120_000 - 86_400_000 }
+/** One that did half an hour ago. */
+const LATELY = { checkedIn: -1_800_000 }
 
-test('someone connected checks in when a day is over, and not again right after', async ($, on) => {
+test('someone connected checks in as a session starts, unless one just did, and then once a day', async ($, on) => {
   const w = world()
   const clock = engine(on, M, live(), { w, relayUrl: RELAY, store: { ...ANN, ...DUE } })
   await $.session.start(START)
   await clock.settle()
-  await clock.advance(60_000)
-  expect(w.present).toEqual([])
-  await clock.advance(600_000)
   expect(w.present).toEqual(['ann-token'])
+  await clock.advance(7_500_000)
+  expect(w.present).toHaveLength(1)
+})
+
+test('another session checked in half an hour ago: not again', async ($, on) => {
+  const w = world()
+  const clock = engine(on, M, live(), { w, relayUrl: RELAY, store: { ...ANN, ...LATELY } })
+  await $.session.start(START)
+  await clock.settle()
+  await clock.advance(7_500_000)
+  expect(w.present).toEqual([])
 })
 
 test('nobody connected: no check-in', async ($, on) => {
@@ -1093,4 +1126,165 @@ test('a key that was given up is not used again, though it is still in the setti
   expect(await run($, 'disconnect')).toContain('take ROUTING_STATUS_KEY out')
   expect(w.gone).toEqual(['a'.repeat(64)])
   expect(await run($, '')).toContain('Discord: not connected')
+})
+
+// ---- the web, watched from the terminal
+
+const B = 'bbbbbbbbbbbbbbbb'
+const KNOWN = { id: A, effort: 15, standard: 25 }
+const NO_IDS = { [OPUS]: '', [FABLE]: '', [SONNET]: '' }
+const HOME = { relayUrl: RELAY, store: { ...ANN, ...LATELY }, models: NO_IDS }
+const hints = (w: World) => w.logs.filter(l => l.includes('Claude Code Web has a new routing ID'))
+
+test('a new ID on the web that cannot be proven from here: said once, and no alert', async ($, on) => {
+  const w = world({ web: { [OPUS]: B } })
+  const clock = engine(on, OPUS, live(), { ...HOME, store: { ...HOME.store }, w })
+  await $.session.start(START)
+  await clock.settle()
+  expect(w.webLooks).toBe(3)
+  await clock.advance(7_200_000)
+
+  expect(hints(w)).toEqual(['Claude Code Web has a new routing ID for Opus 5.6. Open a web session to see whether it is real.'])
+  expect(w.reports).toEqual([])
+  const said = await run($, '')
+  expect(said).toContain(`Claude Code Web\nOpus 5.6: has routing ID ${B}. Open a web session to see whether it is real.`)
+  // The row is about the terminal.
+  expect((await label($)).map(t => t.text)).toEqual(['not routed to Opus Next'])
+})
+
+test('an ID that a web session has confirmed is neither tested nor told, until it is gone', async ($, on) => {
+  const w = world({ web: { [OPUS]: A }, before: { [OPUS]: KNOWN } })
+  const clock = engine(on, OPUS, live(), { ...HOME, store: { ...HOME.store }, w })
+  await $.session.start(START)
+  await clock.settle()
+  expect([w.asked, w.reports, hints(w)]).toEqual([[], [], []])
+  expect(await run($, '')).toContain(`Claude Code Web\nOpus 5.6: routed (${A}). Effort at xhigh 15, normally 25.`)
+
+  w.web = {}
+  await clock.advance(60_000)
+  expect(w.reports).toEqual([])
+  await clock.advance(60_000)
+  expect(w.reports).toEqual([{ body: { event: 'standard', model: OPUS, ...KNOWN, surface: 'web' }, connection: 'ann-token' }])
+  await clock.advance(600_000)
+  expect(w.reports).toHaveLength(1)
+})
+
+test('confirmed by a web session only after it was seen here: its end is told all the same', async ($, on) => {
+  const w = world({ web: { [OPUS]: A } })
+  const clock = engine(on, OPUS, live(), { ...HOME, store: { ...HOME.store }, w })
+  await $.session.start(START)
+  await clock.settle()
+  w.before = { [OPUS]: KNOWN }
+  w.web = {}
+  await clock.advance(60_000)
+  await clock.advance(60_000)
+  expect(w.reports.map(r => r.body.event)).toEqual(['standard'])
+})
+
+test('an ID on the web that was never confirmed goes without a word, and so does a routing never seen here', async ($, on) => {
+  const w = world({ web: { [OPUS]: B }, before: { [OPUS]: KNOWN, [FABLE]: KNOWN } })
+  const clock = engine(on, OPUS, live(), { ...HOME, store: { ...HOME.store }, w })
+  await $.session.start(START)
+  await clock.settle()
+  w.web = {}
+  await clock.advance(600_000)
+  expect(w.reports).toEqual([])
+})
+
+test('the relay out of reach: nothing is decided about the web until it is back', async ($, on) => {
+  const w = world({ web: { [OPUS]: A }, before: null })
+  const clock = engine(on, OPUS, live(), { ...HOME, store: { ...HOME.store }, w })
+  await $.session.start(START)
+  await clock.settle()
+  await clock.advance(60_000)
+  expect([w.asked, hints(w)]).toEqual([[], []])
+  expect(await run($, '')).toContain('Not known, the relay could not be reached.')
+  w.before = { [OPUS]: KNOWN }
+  await clock.advance(60_000)
+  w.web = {}
+  w.before = null
+  await clock.advance(180_000)
+  expect(w.reports).toEqual([])
+  w.before = { [OPUS]: KNOWN }
+  await clock.advance(60_000)
+  expect(w.reports.map(r => r.body.event)).toEqual(['standard'])
+})
+
+test('nobody signed in, or on the web itself: no look at the web', async ($, on) => {
+  const w = world({ web: { [OPUS]: B } })
+  const clock = engine(on, OPUS, live(), { w, relayUrl: RELAY, models: NO_IDS })
+  await $.session.start(START)
+  await clock.settle()
+  expect(w.webLooks).toBe(0)
+  expect(await run($, '')).not.toContain('Claude Code Web')
+})
+
+// ---- one computer does the checks for all
+
+test('another computer does the checks: only the model in use is looked at, and it is still reported', async ($, on) => {
+  const w = world({ web: { [OPUS]: B }, watch: 'elsewhere' })
+  const seen: string[] = []
+  const store = { ...ANN, [`model:${OPUS}`]: { ...routed(A), queue: [{ event: 'routed', ...FACTS, model: OPUS, at: 0 }] } }
+  const clock = engine(on, OPUS, live(A), { w, relayUrl: RELAY, store, models: ALL, seen })
+  await $.session.start(START)
+  await clock.settle()
+  await clock.advance(300_000)
+  expect([w.webLooks, seen.filter(s => !s.includes('/'))]).toEqual([0, []])
+  expect(w.reports.map(r => r.body.model)).toEqual([OPUS])
+  const said = await run($, '')
+  expect(said).toContain('Another computer does the checks. This one only looks at the model in use here.')
+  expect(said).not.toContain('Fable')
+
+  // That one falls silent: heard at the next hourly check-in.
+  w.watch = 'away'
+  await clock.advance(3_600_000)
+  expect(w.webLooks).toBeGreaterThan(0)
+  expect(seen).toContain(FABLE)
+  w.watch = 'elsewhere'
+  await clock.advance(3_600_000)
+  const looks = w.webLooks
+  await clock.advance(600_000)
+  expect(w.webLooks).toBe(looks)
+})
+
+test('/routing watch chooses this computer, which then says every hour that it is there', async ($, on) => {
+  const w = world({ watch: 'here' })
+  const clock = engine(on, OPUS, live(), { ...HOME, store: { ...HOME.store }, w })
+  await $.session.start(START)
+  await clock.settle()
+  expect(await run($, 'watch')).toContain('Each of your computers does its own checks.')
+  expect(await run($, 'watch here')).toContain('This computer does the checks for all of yours')
+  expect(w.chosen).toEqual(['watch=here'])
+  expect(await run($, 'watch')).toContain('This computer does the checks for all of yours')
+  await clock.advance(7_500_000)
+  expect(w.present).toHaveLength(3)
+
+  delete w.watch
+  expect(await run($, 'watch all')).toContain('Each of your computers does its own checks.')
+  expect(w.chosen).toEqual(['watch=here', 'watch=all'])
+  w.presence = 0
+  expect(await run($, 'watch here')).toContain('could not be reached')
+  expect(await run($, 'watch')).toContain('Each of your computers')
+})
+
+test('signed out while another computer does the checks: this one is on its own again', async ($, on) => {
+  const w = world({ watch: 'elsewhere' })
+  const seen: string[] = []
+  const clock = engine(on, OPUS, live(), { w, relayUrl: RELAY, store: { ...ANN }, models: ALL, seen })
+  await $.session.start(START)
+  await clock.settle()
+  expect(seen).not.toContain(FABLE)
+  await run($, 'disconnect')
+  await clock.advance(60_000)
+  expect(seen).toContain(FABLE)
+  expect(await run($, 'watch here')).toContain('Run /routing setup first')
+})
+
+test('/routing watch on the web sends the person to their computer', async ($, on) => {
+  const w = world()
+  const clock = engine(on, OPUS, live(), { ...THERE, w, env: KEYED })
+  await $.session.start(START)
+  await clock.settle()
+  expect(await run($, 'watch here')).toContain('Run this on the computer')
+  expect(w.chosen).toEqual([])
 })

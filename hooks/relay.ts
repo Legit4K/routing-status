@@ -57,6 +57,7 @@ export async function forget($: EngineInterface): Promise<void> {
   const me = await connection($)
   await $.store.delete('connection')
   await $.store.delete('webKey')
+  await $.store.delete('watch')
 
   if (me !== undefined) {
     await $.store.set('spentKey', me.token)
@@ -112,6 +113,9 @@ export async function checkLink($: EngineInterface, token: string): Promise<'pen
   const old = await connection($)
   const now = { token, name }
   await $.store.set('connection', now)
+  // Whether another computer does the checks is for the relay to say again, at the next check.
+  await $.store.delete('watch')
+  await $.store.delete('checkedIn')
 
   if (old !== undefined && old.token !== token) {
     await ask($, 'DELETE', '/v1/connect', { 'x-connection': old.token })
@@ -186,15 +190,62 @@ const DAY_MS = 86_400_000
 const HOUR_MS = 3_600_000
 
 /**
+ * When one computer does the background checks for all of a person's: whether it is
+ * this one, or another, or another that is silent. Undefined: each does its own.
+ */
+export type Watch = 'here' | 'elsewhere' | 'away'
+
+export async function watchOf($: EngineInterface): Promise<Watch | undefined> {
+  return (await $.store.get('watch')) as Watch | undefined
+}
+
+/** Keeps what the relay said about it when this computer checked in. */
+async function keepWatch($: EngineInterface, { watch }: Record<string, unknown>): Promise<Watch | undefined> {
+  const role = watch === 'here' || watch === 'elsewhere' || watch === 'away' ? watch : undefined
+
+  if (role === undefined) {
+    await $.store.delete('watch')
+  } else {
+    await $.store.set('watch', role)
+  }
+
+  return role
+}
+
+/** Lets this computer alone do the checks, or every one again; null when the relay could not be told. */
+export async function chooseWatch(
+  $: EngineInterface,
+  { token }: Connection,
+  choice: 'here' | 'all',
+): Promise<{ watch: Watch | undefined } | null> {
+  const reply = await ask($, 'PUT', `/v1/connect?watch=${choice}`, { 'x-connection': token })
+
+  if (reply?.status !== 200) {
+    return null
+  }
+
+  await $.store.set('checkedIn', await $.clock.now())
+
+  return { watch: await keepWatch($, reply.body) }
+}
+
+/** The first check of a session also hears what was decided on another computer meanwhile. */
+let isFirst = true
+
+/**
  * Says once a day that the sign-in is still in use: the relay deletes one it has not
- * heard of for 30 days. That is how it forgets people whose mod is simply gone.
+ * heard of for 30 days. That is how it forgets people whose mod is simply gone. Where
+ * one computer does the checks for others, they say so every hour, so that it is missed.
  */
 export async function checkIn($: EngineInterface): Promise<void> {
   const me = await connection($)
   const now = await $.clock.now()
   const last = await $.store.get('checkedIn', { isVersioned: true })
+  const every = (await watchOf($)) === undefined ? DAY_MS : HOUR_MS
+  const due = isFirst ? HOUR_MS : every
+  isFirst = false
 
-  if (me === undefined || (typeof last.value === 'number' && now - last.value < DAY_MS)) {
+  if (me === undefined || (typeof last.value === 'number' && now - last.value < due)) {
     return
   }
 
@@ -208,7 +259,9 @@ export async function checkIn($: EngineInterface): Promise<void> {
   if (reply?.status === 401) {
     await loseConnection($)
   } else if (reply?.status !== 200) {
-    await $.store.set('checkedIn', now - DAY_MS + HOUR_MS) // not reached: again in an hour
+    await $.store.set('checkedIn', now - every + HOUR_MS) // not reached: again in an hour
+  } else {
+    await keepWatch($, reply.body)
   }
 }
 

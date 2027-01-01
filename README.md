@@ -34,6 +34,8 @@ The web is routed separately from the terminal, and alerts from there say "Claud
 - **Environment variables:** the key.
 - **Network access:** allow the domain `routing-status.voxelbench.workers.dev`.
 
+Once you are signed in, the terminal watches the web too. It tells you when a new routing ID shows up there, and posts when a routing has ended. To confirm a new ID, open a web session.
+
 `/routing web` gives you the key again. On the web, type the commands in full, since it doesn't suggest them. Without the sign-in, nothing is posted about your web sessions.
 
 ### In the terminal only (CLI)
@@ -53,13 +55,14 @@ To enable Auto updates, type `/plugin`, go to **Marketplaces** tab with → key,
 | `/routing` | Shows the routing of each model |
 | `/routing setup` | Connects your Discord |
 | `/routing web` | Gives you the key for the web |
-| `/routing disconnect` | Undoes that, here or everywhere. Removing the mod does too, for that computer |
+| `/routing watch here` | Lets only this computer do the background checks. `/routing watch all` undoes it |
+| `/routing disconnect` | Signs you out, here or everywhere. Removing the mod does too, for that computer |
 
 ## What is sent to us
 
 **The mod reports routings to a channel in Dev Mode, and this cannot be turned off.** A report holds the model, the routing ID and the two effort numbers. It never holds your prompts, your code or your Claude account.
 
-- **Signed in with Discord:** the **#routing** channel mentions you by name, each time you are routed or de-routed. We keep your Discord ID and your last alert for each model, and nothing else of your account. Both are deleted once you have disconnected or removed the mod everywhere, and after 30 days without using it. The web key counts separately; `/routing disconnect all` covers everything. To know that, the mod checks in with our relay once a day. Alerts already posted stay in the channel.
+- **Signed in with Discord:** the **#routing** channel mentions you by name, each time you are routed or de-routed. We keep your Discord ID, your last alert for each model and which computer does the checks, if you chose one. We keep nothing else of your account. All of it is deleted once you have disconnected or removed the mod everywhere, and after 30 days without using it. The web key counts separately; `/routing disconnect all` covers everything. To know that, the mod checks in with our relay, at most once an hour. Alerts already posted stay in the channel.
 - **Not signed in:** you appear as "Public user", and only for the terminal. The mod tells you this and sends nothing for the next 10m.
 
 Our relay runs on Cloudflare, which sees your IP address as any website would; we don't store it.
@@ -67,6 +70,7 @@ Our relay runs on Cloudflare, which sees your IP address as any website would; w
 ## Good to know
 
 - Opus, Fable and Sonnet are all checked, once a minute, while Claude Code is open.
+- Several computers? `/routing watch here` leaves the checks to one. The others then only look at the model you use there, and take over if that one is silent for two hours.
 - Haiku isn't covered, because it doesn't state its effort number.
 - This is an unofficial project and not affiliated with Anthropic.
 

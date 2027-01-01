@@ -11,7 +11,7 @@ import { NEW, settle, step } from './rules'
 import type { Track } from './rules'
 
 /** Longer than a test and a round of sending can take. */
-const LEASE_MS = 240_000
+export const LEASE_MS = 240_000
 
 const busy = new Set<string>()
 const keyOf = (model: string) => `model:${model}`

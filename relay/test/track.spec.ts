@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { judge, readEffort } from '../../hooks/effort.ts'
-import { NEW, settle, step, type Track } from '../../hooks/rules.ts'
+import { learn, look, NEW, settle, step, type Far, type Track } from '../../hooks/rules.ts'
 
 test('the effort number is read from a bare or a wordy answer', () => {
   assert.equal(readEffort('25'), 25)
@@ -85,4 +85,40 @@ test('the same ID coming back is a new routing and is tested again', () => {
 
 test('nobody to tell: no alert is queued', () => {
   assert.deepEqual(settle(NEW, M, A, ROUTED, 0, { routed: false, standard: false }).queue, [])
+})
+
+// ---- the web, seen from the terminal
+
+const FAR: Far = { queue: [] }
+const news = (f: Far) => f.queue.map(a => `${a.surface} ${a.event} ${a.id}`)
+
+test('a web ID is tested once, and only another number is proof', () => {
+  assert.equal(look(undefined, null, 0), 'nothing')
+  assert.equal(look(undefined, A, 0), 'test')
+  const routed = learn(FAR, M, A, ROUTED, 0)
+  assert.deepEqual(news(routed), [`web routed ${A}`])
+  assert.equal(look(routed.seen, A, 100 * HOUR), 'nothing')
+  const same = learn(FAR, M, A, SAME, 0)
+  assert.deepEqual(news(same), [])
+  assert.equal(look(same.seen, A, 100 * HOUR), 'nothing')
+  assert.equal(look(same.seen, B, MIN), 'test')
+  const unclear = learn(FAR, M, A, { verdict: 'unclear' }, 0)
+  assert.deepEqual(news(unclear), [])
+  assert.deepEqual([look(unclear.seen, A, 29 * MIN), look(unclear.seen, A, 30 * MIN)], ['nothing', 'test'])
+})
+
+test('a web ID that the relay knows to be routed is no news', () => {
+  const known = learn(FAR, M, A, 'known', 0)
+  assert.deepEqual(news(known), [])
+  assert.equal(look(known.seen, A, HOUR), 'nothing')
+})
+
+test('a web ID must stay away as well before it is gone', () => {
+  const { seen } = learn(FAR, M, A, SAME, 0)
+  assert.equal(look(seen, null, MIN), 'miss')
+  const missed = { ...seen!, missingSince: MIN }
+  assert.equal(look(missed, null, MIN + 1_000), 'nothing')
+  assert.equal(look(missed, A, 2 * MIN), 'back')
+  assert.equal(look(missed, B, 2 * MIN), 'test')
+  assert.equal(look(missed, null, 2 * MIN), 'gone')
 })

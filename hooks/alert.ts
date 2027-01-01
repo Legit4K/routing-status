@@ -14,7 +14,11 @@ export type Facts = {
   standard: number
 }
 
-export type Alert = Facts & { event: 'routed' | 'standard' }
+export type Alert = Facts & {
+  event: 'routed' | 'standard'
+  /** About Claude Code on the web, which is routed apart from the terminal. */
+  surface?: 'web'
+}
 
 /** "claude-opus-5-5[1m]" → "claude-opus-5-5"; "Opus 5.5" → "claude-opus-5-5". */
 export function normaliseModel(raw: string): string {

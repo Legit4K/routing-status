@@ -16,6 +16,8 @@ export type ChannelEnv = {
   /** How long a sign-in lasts that is not used, and how often that is looked at; other values for tests. */
   KEEP_MS?: string
   SWEEP_MS?: string
+  /** How long the computer that does the checks may be silent; another value for tests. */
+  AWAY_MS?: string
 }
 
 export type Outcome = { isDelivered: boolean; posted: boolean; reason: string }
@@ -24,12 +26,16 @@ export type Outcome = { isDelivered: boolean; posted: boolean; reason: string }
 type Link = { code: string; token: string; until: number; name?: string }
 /** Who is signed in on one computer, and when it last said that it is still in use. */
 type Connection = { user: string; at: number; isWeb?: true }
+/** What one computer has to do with the checks when one of a person's does them for all; `away`: that one is silent. */
+export type Watch = 'here' | 'elsewhere' | 'away'
 /** News about one variant: posted at `until`, for those who came after the last message. */
 type Gathering = { report: Report; users: string[]; until: number; images: string; tries: number }
 
 const LINK_MS = 600_000
 const DAY_MS = 86_400_000
 const KEEP_DAYS = 30
+/** Two check-ins of the computer that does the checks: it says hello once an hour. */
+const AWAY_MS = DAY_MS / 12
 /** Web keys one person may have; asking for another drops the oldest. */
 const WEB_KEYS = 5
 /** As many keys as storage deletes in one go. */
@@ -38,6 +44,8 @@ const BATCH = 128
 const MENTIONS = 80
 const TRIES = 120
 
+/** What is kept about a person besides their places. */
+const aboutPerson = (user: string) => [`recent:${user}`, `watch:${user}`]
 const letters = 'abcdefghijklmnopqrstuvwxyz234567'
 const random = (length: number) => [...crypto.getRandomValues(new Uint8Array(length))]
 
@@ -134,18 +142,41 @@ export class Channel extends DurableObject<ChannelEnv> {
     return (await this.ctx.storage.get<Connection>(`user:${token}`))?.user ?? null
   }
 
-  /** The computer is still in use; false when its sign-in is gone. */
-  async checkIn(token: string): Promise<boolean> {
-    const connection = await this.ctx.storage.get<Connection>(`user:${token}`)
+  /**
+   * The computer is still in use; null when its sign-in is gone. `choice`: from now on
+   * it alone does the person's checks (`here`), or all of their computers do (`all`).
+   */
+  async checkIn(token: string, choice: string | null): Promise<{ watch?: Watch } | null> {
+    return this.inTurn(async () => {
+      const connection = await this.ctx.storage.get<Connection>(`user:${token}`)
 
-    if (connection === undefined) {
-      return false
-    }
+      if (connection === undefined) {
+        return null
+      }
 
-    await this.ctx.storage.put(`user:${token}`, { ...connection, at: Date.now() } satisfies Connection)
-    await this.planSweep()
+      await this.ctx.storage.put(`user:${token}`, { ...connection, at: Date.now() } satisfies Connection)
+      await this.planSweep()
 
-    return true
+      const key = `watch:${connection.user}`
+
+      if (choice === 'all') {
+        await this.ctx.storage.delete(key)
+      } else if (choice === 'here' && connection.isWeb !== true) {
+        await this.ctx.storage.put(key, token)
+      }
+
+      const chosen = await this.ctx.storage.get<string>(key)
+      const there = chosen === undefined ? undefined : await this.ctx.storage.get<Connection>(`user:${chosen}`)
+
+      // None was chosen, or it has signed out since.
+      if (there === undefined) {
+        return {}
+      }
+
+      const isSilent = Date.now() - there.at >= (Number(this.env.AWAY_MS) || AWAY_MS)
+
+      return { watch: chosen === token ? 'here' : isSilent ? 'away' : 'elsewhere' }
+    })
   }
 
   /** Makes sure that unused sign-ins are looked for, once a day. */
@@ -171,7 +202,7 @@ export class Channel extends DurableObject<ChannelEnv> {
     const all = [...(await this.ctx.storage.list<Connection>({ prefix: 'user:' }))]
     const gone = all.filter(([, connection]) => now - connection.at >= keep)
     const left = new Set(all.filter(([, connection]) => now - connection.at < keep).map(([, { user }]) => user))
-    const keys = gone.flatMap(([key, { user }]) => (left.has(user) ? [key] : [key, `recent:${user}`]))
+    const keys = gone.flatMap(([key, { user }]) => (left.has(user) ? [key] : [key, ...aboutPerson(user)]))
 
     for (let i = 0; i < keys.length; i += BATCH) {
       await this.ctx.storage.delete(keys.slice(i, i + BATCH))
@@ -199,7 +230,7 @@ export class Channel extends DurableObject<ChannelEnv> {
 
     const places = (await this.placesOf(user)).map(([place]) => place)
     const gone = isAll ? places : [`user:${token}`]
-    const keys = gone.length === places.length ? [...gone, `recent:${user}`] : gone
+    const keys = gone.length === places.length ? [...gone, ...aboutPerson(user)] : gone
 
     for (let i = 0; i < keys.length; i += BATCH) {
       await this.ctx.storage.delete(keys.slice(i, i + BATCH))

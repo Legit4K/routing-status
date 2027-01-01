@@ -9,9 +9,10 @@ import { checkIn, sayGoodbye } from './relay'
 import { NEW } from './rules'
 import type { Track } from './rules'
 import { drawSetup, SETUP_PANE } from './setup'
-import { liveToken, otherTokens, tokenOf } from './server'
+import { liveToken, lookAround, tokenOf } from './server'
 import type { ClientData } from './server'
 import { recall, track, trackOf } from './track'
+import { trackWeb } from './web'
 
 // Whether the selected model is routed to another variant. First the server's own
 // answer: the same bootstrap request the CLI sends at launch (GET /api/claude_cli/
@@ -20,8 +21,8 @@ import { recall, track, trackOf } from './track'
 // after a switch is skipped. `client_data.atis` is the routing token (the CLI sends
 // it as `x-cc-atis`). A token alone proves nothing, so the effort test (effort.ts)
 // has the last word; track.ts runs it and sends the alerts. The other classes are
-// followed the same way behind the scenes (server.ts); the row is about the selected
-// model alone.
+// followed the same way behind the scenes (server.ts), and so is the web (web.ts); the
+// row is about the selected model alone.
 // The login is attached by the engine through an opaque handle; this module never
 // sees it.
 // When the live call fails, the newest cached slot in ~/.claude.json stands in.
@@ -190,7 +191,8 @@ let isFollowing = false
 
 /**
  * Test and alert behind the scenes, one model after the other: the selected one, and
- * the current one of every other class, unless another session has just done those.
+ * the current one of every other class, here and on the web, unless another session or
+ * computer does those.
  */
 async function follow($: EngineInterface, model: string, token: string | null): Promise<void> {
   waiting = { model, token }
@@ -207,7 +209,9 @@ async function follow($: EngineInterface, model: string, token: string | null): 
       waiting = undefined
       await checkIn($).catch(() => undefined)
       await recall($).catch(() => undefined)
-      const tokens = await otherTokens($, round.model).catch(() => ({}) as Record<string, string>)
+      const { others: tokens, web } = await lookAround($, round.model).catch(
+        (): Awaited<ReturnType<typeof lookAround>> => ({ others: {}, web: {} }),
+      )
 
       if (round.token !== null) {
         tokens[round.model] = round.token
@@ -215,6 +219,10 @@ async function follow($: EngineInterface, model: string, token: string | null): 
 
       for (const next of inOrder([...new Set([round.model, ...Object.keys(tokens)])])) {
         await followOne($, next, tokens[next]).catch(() => undefined)
+      }
+
+      for (const next of inOrder(Object.keys(web))) {
+        await trackWeb($, next, web[next]!).catch(() => undefined)
       }
     }
   } finally {
@@ -277,7 +285,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'routing',
       description: 'Shows your routing and connects your Discord for alerts',
-      argumentHint: '[setup | web | disconnect]',
+      argumentHint: '[setup | web | watch | disconnect]',
       immediate: true,
     })
     await check($)

@@ -4,10 +4,10 @@
 import type { EngineInterface } from 'claude-code'
 
 import { currentModels } from './alert'
-import { isWeb } from './relay'
+import { connection, isWeb, watchOf } from './relay'
 
 const API = 'https://api.anthropic.com/api'
-/** One session looks at the other classes for all; the next one may after this long. */
+/** One session looks at the other classes and the web for all; the next one may after this long. */
 const TURN_MS = 55_000
 /** How long the list of current models is good for. */
 const LIST_MS = 3_600_000
@@ -46,9 +46,9 @@ async function get($: EngineInterface, path: string): Promise<unknown> {
 }
 
 /** The model's routing token now, '' for none; null when the server gave no answer. */
-export async function liveToken($: EngineInterface, model: string): Promise<string | null> {
+export async function liveToken($: EngineInterface, model: string, { ofWeb = false } = {}): Promise<string | null> {
   // The web has routing tokens of its own, and a session there may ask for no others.
-  const entrypoint = (await isWeb($)) ? 'remote' : 'cli'
+  const entrypoint = ofWeb || (await isWeb($)) ? 'remote' : 'cli'
 
   return tokenFromBootstrap(
     await get($, `claude_cli/bootstrap?entrypoint=${entrypoint}&model=${encodeURIComponent(model)}`),
@@ -80,23 +80,45 @@ async function freshModels($: EngineInterface, now: number): Promise<string[]> {
   return models
 }
 
-/** The tokens of the watched models besides `selected`; none when it is not this session's turn. */
-export async function otherTokens($: EngineInterface, selected: string): Promise<Record<string, string>> {
+type Tokens = Record<string, string>
+
+async function tokensOf($: EngineInterface, models: readonly string[], ofWeb: boolean): Promise<Tokens> {
+  const found = await Promise.all(
+    models.map(async model => [model, await liveToken($, model, { ofWeb }).catch(() => null)] as const),
+  )
+
+  return Object.fromEntries(found.filter((entry): entry is [string, string] => entry[1] !== null))
+}
+
+/**
+ * The tokens of the watched models besides `selected`, and those the web has, for
+ * someone who would hear about it. None when it is another session's turn, or when
+ * another computer does this for all.
+ */
+export async function lookAround($: EngineInterface, selected: string): Promise<{ others: Tokens; web: Tokens }> {
+  const nothing = { others: {}, web: {} }
+
+  if ((await watchOf($)) === 'elsewhere') {
+    return nothing
+  }
+
   const now = await $.clock.now()
   const turn = await $.store.get('turn', { isVersioned: true })
 
   if (typeof turn.value === 'number' && now - turn.value < TURN_MS && now >= turn.value) {
-    return {}
+    return nothing
   }
 
   if (!(await $.store.set('turn', now, { ifVersion: turn.version })).isSet) {
-    return {}
+    return nothing
   }
 
-  const others = (await freshModels($, now)).filter(model => model !== selected)
-  const found = await Promise.all(
-    others.map(async model => [model, await liveToken($, model).catch(() => null)] as const),
-  )
+  const models = await freshModels($, now)
+  const isForWeb = !(await isWeb($)) && (await connection($)) !== undefined
+  const [others, web] = await Promise.all([
+    tokensOf($, models.filter(model => model !== selected), false),
+    isForWeb ? tokensOf($, models, true) : {},
+  ])
 
-  return Object.fromEntries(found.filter((entry): entry is [string, string] => entry[1] !== null))
+  return { others, web }
 }

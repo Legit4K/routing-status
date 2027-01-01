@@ -99,3 +99,50 @@ export function settle(
 
   return { ...next, state: 'routed', routing, queue: isNew ? tell('routed', routing) : track.queue }
 }
+
+/** What a terminal knows about one model on the web. */
+export type Seen = {
+  /** The routing ID the web has for it. */
+  id: string
+  /** What the effort test found from here; `known`: the relay has it from a web session. */
+  verdict: Verdict['verdict'] | 'known'
+  at: number
+  missingSince?: number
+}
+
+export type Far = { seen?: Seen; leaseUntil?: number; queue: Queued[] }
+
+/**
+ * What the web's ID (null: none), seen from the terminal, calls for. It is tested once:
+ * from here the standard number proves nothing, so asking again would not help.
+ */
+export function look(seen: Seen | undefined, id: string | null, now: number): 'nothing' | 'test' | 'miss' | 'gone' | 'back' {
+  if (id === null) {
+    return seen === undefined
+      ? 'nothing'
+      : seen.missingSince === undefined
+        ? 'miss'
+        : now - seen.missingSince >= GONE_MS ? 'gone' : 'nothing'
+  }
+
+  if (seen?.id !== id || (seen.verdict === 'unclear' && now - seen.at >= RETRY_UNCLEAR_MS)) {
+    return 'test'
+  }
+
+  return seen.missingSince === undefined ? 'nothing' : 'back'
+}
+
+/** The record once an ID was tested from here. Only another number is news. */
+export function learn(far: Far, model: string, id: string, verdict: Verdict | 'known', now: number): Far {
+  const seen: Seen = { id, verdict: verdict === 'known' ? verdict : verdict.verdict, at: now }
+
+  return verdict !== 'known' && verdict.verdict === 'routed'
+    ? {
+        seen,
+        queue: [
+          ...far.queue,
+          { event: 'routed', surface: 'web', model, id, effort: verdict.effort, standard: verdict.standard, at: now },
+        ],
+      }
+    : { seen, queue: far.queue }
+}

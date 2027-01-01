@@ -5,8 +5,6 @@ import type { Facts } from '../../hooks/alert.ts'
 
 export const DAY = 86_400_000
 const WINDOW = 7 * DAY
-/** The same news about the same person this soon is a second computer or a retry. */
-const REPEAT = DAY / 144
 /** Classes routed this close together are one rollout, and one ping for the role. */
 const ROLLOUT = DAY / 144
 /** The classes a stranger may name, so nobody can put a word of their own in the channel. */
@@ -103,13 +101,13 @@ export function decide(
 
   if (isOwner || user !== undefined) {
     const news = `${report.event} ${report.id}`
-    const isWeb = report.surface === 'web'
-    const place = `${isWeb ? WEB : ''}${report.model}`
+    const place = `${report.surface === 'web' ? WEB : ''}${report.model}`
     const last = recent?.models?.[place]
     const posts = recent?.day === day ? recent.posts : 0
 
-    // Every web session finds out for itself: there, the same again is never news.
-    if (last?.news === news && (isWeb || now - last.at < REPEAT)) {
+    // Every computer and every web session finds out for itself, some much later: the same
+    // again is never news, and neither is the end of a routing when none is going on.
+    if (last?.news === news || (!isRouted && last?.news.startsWith('standard'))) {
       return skip('repeat')
     }
 
