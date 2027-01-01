@@ -32,11 +32,11 @@ async function lineFor($: EngineInterface, model: string): Promise<string> {
   }
 
   if (tested?.verdict === 'same') {
-    return `${name}: standard. Has routing ID ${tested.id}, but the effort number is the standard one (${tested.effort}).`
+    return `${name}: standard. Has routing ID ${tested.id} but normal effort value.`
   }
 
   return tested?.verdict === 'unclear'
-    ? `${name}: has routing ID ${tested.id}. The effort test gave no clear answer and will be repeated.`
+    ? `${name}: unconfirmed. Has routing ID ${tested.id} but no clear effort value yet.`
     : `${name}: standard.`
 }
 
@@ -61,7 +61,7 @@ async function webLines($: EngineInterface, role: Watch | undefined): Promise<st
         ? [`${name}: routed (${was.id}). Effort at xhigh ${was.effort}, normally ${was.standard}.`]
         : seen === undefined || seen.missingSince !== undefined || role === 'elsewhere'
           ? []
-          : [`${name}: has routing ID ${seen.id}. Open a web session to see whether it is real.`]
+          : [`${name}: unconfirmed. Has routing ID ${seen.id}, open a web session to check it.`]
     }),
   )
 
@@ -151,7 +151,14 @@ async function test($: EngineInterface, model: string): Promise<string> {
   return 'No model gave its effort number, so no test alert was sent. Try again in a moment.'
 }
 
+/** Claude Code puts the mod's name in front of an answer: one of several lines starts below it. */
 export async function runCommand($: EngineInterface, args: string, model: string): Promise<string> {
+  const text = await answer($, args, model)
+
+  return text.includes('\n') ? `\n\n${text}` : text
+}
+
+async function answer($: EngineInterface, args: string, model: string): Promise<string> {
   switch (args.trim().toLowerCase().replace(/\s+/g, ' ')) {
     case '':
       return overview($, model)

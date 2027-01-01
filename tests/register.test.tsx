@@ -471,7 +471,7 @@ test('an ID with the standard effort number shows not routed', async ($, on) => 
   expect(await label($)).toEqual([{ text: 'not routed to Opus Next', color: '#FF3B30' }])
   const said = await run($, '')
   expect(said).toContain('Opus 5.5: standard.')
-  expect(said).toContain(`Has routing ID ${A}, but the effort number is the standard one (40).`)
+  expect(said).toContain(`standard. Has routing ID ${A} but normal effort value.`)
 })
 
 test('a test whose requests did not get their headers is unclear and alerts nobody', async ($, on) => {
@@ -704,7 +704,10 @@ test('another class routed: reported like the selected one, and /routing lists t
 
   expect(w.reports.map(r => r.body.model)).toEqual([FABLE])
   const said = await run($, '')
-  expect(said.split('\n').slice(0, 3)).toEqual([
+  // Claude Code puts the mod's name in front, so a list starts below it.
+  expect(said.split('\n').slice(0, 5)).toEqual([
+    '',
+    '',
     'Opus 5.6: standard.',
     `Fable 5.2: routed (${ALL[FABLE]}). Effort at xhigh 25, normally 40.`,
     'Sonnet 5.6: standard.',
@@ -1146,7 +1149,7 @@ test('a new ID on the web that cannot be proven from here: said once, and no ale
   expect(hints(w)).toEqual(['Claude Code Web has a new routing ID for Opus 5.6. Open a web session to see whether it is real.'])
   expect(w.reports).toEqual([])
   const said = await run($, '')
-  expect(said).toContain(`Claude Code Web\nOpus 5.6: has routing ID ${B}. Open a web session to see whether it is real.`)
+  expect(said).toContain(`Claude Code Web\nOpus 5.6: unconfirmed. Has routing ID ${B}, open a web session to check it.`)
   // The row is about the terminal.
   expect((await label($)).map(t => t.text)).toEqual(['not routed to Opus Next'])
 })
@@ -1290,7 +1293,7 @@ test('signed out while another computer does the checks: this one is on its own 
   await run($, 'disconnect')
   await clock.advance(60_000)
   expect(seen).toContain(FABLE)
-  expect(await run($, 'watch here')).toContain('Run /routing setup first')
+  expect(await run($, 'watch here')).toBe('Your computers know of each other through your Discord sign-in. Run /routing setup first.')
 })
 
 test('/routing watch on the web sends the person to their computer', async ($, on) => {
