@@ -125,9 +125,12 @@ function label(s: RoutingStatus): string {
   }
 }
 
-/** The words alone, for viewers that take plain text (no colour there). */
+/**
+ * The words for viewers that take plain text alone, such as the web. Without the row's
+ * colours, the two answers are told apart by naming a model only when there is one.
+ */
 export function plainLabel(s: RoutingStatus): string {
-  const word = label(s)
+  const word = s.kind === 'not-routed' ? 'not routed' : label(s)
 
   return s.kind !== 'unknown' && s.source === 'cached' ? `${word} (cached)` : word
 }

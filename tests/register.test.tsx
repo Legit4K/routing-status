@@ -366,7 +366,7 @@ test('a session no terminal draws (daemon: no surfaces) pins the words', async (
   engine(on, 'claude-opus-5-5', { status: 200, body: { client_data: {} } }, { surfaces: [], pins })
   await $.session.start(START)
 
-  expect(pins).toEqual(['not routed to Opus Next'])
+  expect(pins).toEqual(['not routed'])
 })
 
 test('a model switch checks at once and restarts the 60 s countdown', async ($, on) => {
@@ -435,7 +435,7 @@ test('the pinned words carry the figure too', async ($, on) => {
   on('state.get', SPENT, () => ({ value: { value: [{ text: '≈$0.4200' }], version: 1 } }))
   await $.session.start(START)
 
-  expect(pins).toEqual(['not routed to Opus Next · ≈$0.4200'])
+  expect(pins).toEqual(['not routed · ≈$0.4200'])
 })
 
 test('/clear checks again at once; a compaction does not', async ($, on) => {
@@ -1065,7 +1065,7 @@ test('on the web the tokens are asked for as the web does, and the words are pin
   await clock.settle()
 
   expect(seen[0]).toContain(`entrypoint=remote&model=${OPUS}`)
-  expect(pins.at(-1)).toBe('not routed to Opus Next')
+  expect(pins.at(-1)).toBe('not routed')
 })
 
 test('on the web without a sign-in: no notice, and nothing is reported', async ($, on) => {

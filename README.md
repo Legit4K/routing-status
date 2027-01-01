@@ -25,7 +25,7 @@ The same answer has to come back twice. The test runs only for a model that has 
 
 You will be mentioned whenever you are routed or de-routed. If the command isn't there yet, start one more session.
 
-You can skip step 3. Claude Code says `routed to Opus Next` or `not routed to Opus Next` either way. The sign-in is once per computer, and the web can share it.
+You can skip step 3. Claude Code says `routed to Opus Next` or `not routed to Opus Next` (on the web just `not routed`) either way. The sign-in is once per computer, and the web can share it.
 
 ### Claude Code on the web
 
