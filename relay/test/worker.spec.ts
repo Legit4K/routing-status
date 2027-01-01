@@ -44,7 +44,7 @@ test('Discord down: the report fails, and the retry still posts', async () => {
   assert.deepEqual((await send(REPORT)).body, { posted: true, reason: 'new-variant' })
   assert.equal(w.posts.length, 1)
   assert.equal('content' in w.posts[0], false) // nobody to ping
-  assert.equal(w.posts[0].embeds[0].footer.text, 'Public user · Effort 25 at xhigh, normally 40 · discord.gg/devmode')
+  assert.equal(w.posts[0].embeds[0].footer.text, 'Public user · Effort 25 at xhigh · normally 40')
   const { pathname } = new URL(w.posts[0].embeds[0].image.url)
   const minute = Number(/^\/routed\/opus-5-5\/aaaaaaaa\/(\d{8})\.png$/.exec(pathname)?.[1])
   assert.ok(Math.abs(minute - Date.now() / 60_000) < 3, pathname)

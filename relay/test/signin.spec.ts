@@ -114,7 +114,7 @@ test('people with the same news: the first is told at once, the others share the
   // De-routed is other news, and is told at once again.
   assert.equal((await report(ann, { event: 'standard' })).body.posted, true)
   assert.equal(w.posts.at(-1).content, `<@${ANN}>`)
-  assert.equal(w.posts.at(-1).embeds[0].footer.text, 'discord.gg/devmode')
+  assert.equal('footer' in w.posts.at(-1).embeds[0], false)
 })
 
 test('Discord down while people are gathered: they are told when it is back', async () => {

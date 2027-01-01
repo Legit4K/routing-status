@@ -1,6 +1,6 @@
 // What a Discord message says. Every word in it comes from here or from checked parts.
 
-import { INVITE, parseModel } from '../../hooks/alert.ts'
+import { parseModel } from '../../hooks/alert.ts'
 import type { Alert } from '../../hooks/alert.ts'
 
 const EMERALD = 0x10b981
@@ -10,7 +10,7 @@ export type Embed = {
   title?: string
   color: number
   image?: { url: string }
-  footer: { text: string }
+  footer?: { text: string }
 }
 
 /** The part of a routing ID that is short enough to say. */
@@ -73,14 +73,13 @@ export function message(alert: Alert, { role, users, who, at, images, isWeb = fa
     ...(isTest ? ['Test'] : []),
     ...(who === undefined ? [] : [who]),
     ...(isWeb ? ['Claude Code Web'] : []),
-    ...(event === 'routed' ? [`Effort ${effort} at xhigh, normally ${standard}`] : []),
-    INVITE,
+    ...(event === 'routed' ? [`Effort ${effort} at xhigh`, `normally ${standard}`] : []),
   ]
   const card: Embed = {
     ...(picture === null ? { title: headline(alert) } : { image: { url: `${images}/${picture}` } }),
     color: event === 'routed' ? EMERALD : ROSE,
     // Discord draws the footer right below the picture.
-    footer: { text: below.join(' · ') },
+    ...(below.length > 0 && { footer: { text: below.join(' · ') } }),
   }
   // Only a mention in the message's own text pings, and only for the IDs allowed here.
   const content = [...(role === undefined ? [] : [`<@&${role}>`]), ...users.map(id => `<@${id}>`)].join(' ')

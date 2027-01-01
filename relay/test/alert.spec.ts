@@ -32,7 +32,7 @@ test('the owner routed: the role first, then them, both above the embed', () => 
       {
         image: { url: 'https://r.example/routed/opus-5-5/faeb107f/29979162.png' },
         color: 0x10b981,
-        footer: { text: 'Effort 25 at xhigh, normally 40 · discord.gg/devmode' },
+        footer: { text: 'Effort 25 at xhigh · normally 40' },
       },
     ],
   })
@@ -43,7 +43,7 @@ test('a test looks like the real thing, says so below, and lets only the owner b
   const m = message({ event: 'routed', ...FACTS }, { ...VIEW, role: '99', users: ['1'], isTest: true })
   assert.equal(m.content, real.content) // the role is shown…
   assert.deepEqual(m.allowed_mentions, { parse: [], roles: [], users: ['1'] }) // …but not notified
-  const footer = { text: 'Test · Effort 25 at xhigh, normally 40 · discord.gg/devmode' }
+  const footer = { text: 'Test · Effort 25 at xhigh · normally 40' }
   assert.deepEqual(m.embeds, [{ ...real.embeds[0], footer }])
 })
 
@@ -52,19 +52,19 @@ test('de-routed: the people it is about, in rose', () => {
   assert.equal(m.content, '<@1> <@2>')
   assert.deepEqual(m.allowed_mentions, { parse: [], roles: [], users: ['1', '2'] })
   assert.equal(m.embeds[0]!.color, 0xf43f5e)
-  assert.equal(m.embeds[0]!.footer.text, 'discord.gg/devmode')
+  assert.equal('footer' in m.embeds[0]!, false) // the picture and the mention say it all
 })
 
 test('an alert from the web says so', () => {
   const m = message({ event: 'routed', ...FACTS }, { ...VIEW, users: ['1'], isWeb: true })
-  assert.equal(m.embeds[0]!.footer.text, 'Claude Code Web · Effort 25 at xhigh, normally 40 · discord.gg/devmode')
-  assert.equal(message({ event: 'standard', ...FACTS }, { ...VIEW, isWeb: true }).embeds[0]!.footer.text, 'Claude Code Web · discord.gg/devmode')
+  assert.equal(m.embeds[0]!.footer?.text, 'Claude Code Web · Effort 25 at xhigh · normally 40')
+  assert.equal(message({ event: 'standard', ...FACTS }, { ...VIEW, isWeb: true }).embeds[0]!.footer?.text, 'Claude Code Web')
 })
 
 test('nobody to mention: no text above, and words below', () => {
   const m = message({ event: 'routed', ...FACTS }, { ...VIEW, who: 'Public user' })
   assert.equal('content' in m, false)
-  assert.equal(m.embeds[0]!.footer.text, 'Public user · Effort 25 at xhigh, normally 40 · discord.gg/devmode')
+  assert.equal(m.embeds[0]!.footer?.text, 'Public user · Effort 25 at xhigh · normally 40')
 })
 
 test('with no picture for the model, the headline is the title', () => {
